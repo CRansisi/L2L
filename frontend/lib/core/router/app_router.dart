@@ -1,0 +1,105 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+import '../../features/chat/chat_screen.dart';
+import '../../features/contacts/contacts_screen.dart';
+import '../../features/home/home_screen.dart';
+import '../../features/onboarding/contacts_permission_screen.dart';
+import '../../features/onboarding/create_account_screen.dart';
+import '../../features/onboarding/otp_screen.dart';
+import '../../features/onboarding/splash_screen.dart';
+import '../../features/settings/account_screen.dart';
+import '../../features/settings/chat_history_screen.dart';
+import '../../features/settings/notifications_screen.dart';
+import '../../features/settings/settings_screen.dart';
+import '../../features/settings/storage_screen.dart';
+import '../../providers/onboarding_provider.dart';
+import '../constants/app_strings.dart';
+import 'route_names.dart';
+
+final appRouterProvider = Provider<GoRouter>((ref) {
+  final router = GoRouter(
+    initialLocation: RouteNames.splash,
+    redirect: (context, state) {
+      final onboardingComplete = ref.read(onboardingProvider);
+      final path = state.matchedLocation;
+      final isOnboardingRoute = path == RouteNames.splash ||
+          path == RouteNames.createAccount ||
+          path == RouteNames.otp ||
+          path == RouteNames.contactsPermission;
+      if (!onboardingComplete && !isOnboardingRoute) {
+        return RouteNames.splash;
+      }
+      if (onboardingComplete && isOnboardingRoute) {
+        return RouteNames.home;
+      }
+      return null;
+    },
+    routes: [
+      GoRoute(
+        path: RouteNames.splash,
+        builder: (context, state) => const SplashScreen(),
+      ),
+      GoRoute(
+        path: RouteNames.createAccount,
+        builder: (context, state) => const CreateAccountScreen(),
+      ),
+      GoRoute(
+        path: RouteNames.otp,
+        builder: (context, state) => const OtpScreen(),
+      ),
+      GoRoute(
+        path: RouteNames.contactsPermission,
+        builder: (context, state) => const ContactsPermissionScreen(),
+      ),
+      GoRoute(
+        path: RouteNames.home,
+        builder: (context, state) => const HomeScreen(),
+      ),
+      GoRoute(
+        path: RouteNames.contacts,
+        builder: (context, state) => const ContactsScreen(),
+      ),
+      GoRoute(
+        path: RouteNames.chat,
+        builder: (context, state) =>
+            ChatScreen(chatId: state.pathParameters['id'] ?? ''),
+      ),
+      GoRoute(
+        path: RouteNames.settings,
+        builder: (context, state) => const SettingsScreen(),
+      ),
+      GoRoute(
+        path: RouteNames.account,
+        builder: (context, state) => const AccountScreen(),
+      ),
+      GoRoute(
+        path: RouteNames.chatHistory,
+        builder: (context, state) => const ChatHistoryScreen(),
+      ),
+      GoRoute(
+        path: RouteNames.notifications,
+        builder: (context, state) => const NotificationsScreen(),
+      ),
+      GoRoute(
+        path: RouteNames.storage,
+        builder: (context, state) => const StorageScreen(),
+      ),
+    ],
+    errorBuilder: (context, state) => Scaffold(
+      body: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(AppStrings.errorTitle),
+            Text(state.error?.toString() ?? ''),
+          ],
+        ),
+      ),
+    ),
+  );
+  ref.listen(onboardingProvider, (_, _) => router.refresh());
+  ref.onDispose(router.dispose);
+  return router;
+});
