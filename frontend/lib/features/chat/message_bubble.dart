@@ -55,10 +55,17 @@ class _MessageBubbleState extends State<MessageBubble> {
       case DeliveryStatus.delivered:
         return '✓✓';
       case DeliveryStatus.read:
-        return '✓✓ read';
+        return '\u2713\u2713';
       case DeliveryStatus.failed:
         return AppStrings.notSent;
     }
+  }
+
+  String _formatMessageTime(DateTime timestamp) {
+    final localTime = timestamp.toLocal();
+    final hour = localTime.hour.toString().padLeft(2, '0');
+    final minute = localTime.minute.toString().padLeft(2, '0');
+    return '$hour:$minute';
   }
 
   @override
@@ -126,19 +133,42 @@ class _MessageBubbleState extends State<MessageBubble> {
                       onToggleOriginal: () =>
                           setState(() => _showOriginal = !_showOriginal),
                     ),
-                  if (isOutgoing && !message.isDeleted)
+                  if (message.createdAt != null || isOutgoing)
                     Align(
                       alignment: Alignment.centerRight,
-                      child: message.status == DeliveryStatus.failed
-                          ? TextButton(
-                              onPressed: widget.onRetrySend,
-                              style: const ButtonStyle(
-                                minimumSize:
-                                    WidgetStatePropertyAll(Size(48, 48)),
-                              ),
-                              child: Text(_statusLabel(message.status)),
-                            )
-                          : Text(_statusLabel(message.status), style: labelStyle),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            _formatMessageTime(
+                              message.createdAt ?? DateTime.now(),
+                            ),
+                            style: labelStyle?.copyWith(
+                              color: isDark ? Colors.white70 : Colors.black54,
+                            ),
+                          ),
+                          if (isOutgoing && !message.isDeleted) ...[
+                            const SizedBox(width: 4),
+                            message.status == DeliveryStatus.failed
+                                ? TextButton(
+                                    onPressed: widget.onRetrySend,
+                                    style: const ButtonStyle(
+                                      minimumSize:
+                                          WidgetStatePropertyAll(Size(48, 48)),
+                                    ),
+                                    child: Text(_statusLabel(message.status)),
+                                  )
+                                : Text(
+                                    _statusLabel(message.status),
+                                    style: labelStyle?.copyWith(
+                                      color: message.status == DeliveryStatus.read
+                                          ? const Color(0xFF34B7F1)
+                                          : null,
+                                    ),
+                                  ),
+                          ],
+                        ],
+                      ),
                     ),
                 ],
               ),

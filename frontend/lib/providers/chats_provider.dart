@@ -166,6 +166,7 @@ class MessagesNotifier extends FamilyNotifier<List<Message>, String> {
       isOutgoing: true,
       originalText: text,
       status: DeliveryStatus.sending,
+      createdAt: DateTime.now(),
       replyToId: replyToId,
       replyPreview: replyPreview,
       sequence: 1 << 30,
