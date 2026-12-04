@@ -32,15 +32,12 @@ class _SplashScreenState extends State<SplashScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            DecoratedBox(
-              decoration: BoxDecoration(
-                color: colors.primary,
-                borderRadius: BorderRadius.circular(20),
-              ),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(20),
               child: SizedBox(
                 width: 80,
                 height: 80,
-                child: Icon(Icons.translate, color: colors.onPrimary, size: 44),
+                child: Image.asset('web/favicon.png', fit: BoxFit.cover),
               ),
             ),
             const SizedBox(height: 16),
