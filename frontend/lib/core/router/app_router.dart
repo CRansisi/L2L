@@ -3,7 +3,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../features/chat/chat_screen.dart';
+import '../../features/chat/group_info_screen.dart';
 import '../../features/contacts/contacts_screen.dart';
+import '../../features/contacts/create_group_screen.dart';
 import '../../features/home/home_screen.dart';
 import '../../features/onboarding/contacts_permission_screen.dart';
 import '../../features/onboarding/create_account_screen.dart';
@@ -65,6 +67,15 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: RouteNames.chat,
         builder: (context, state) =>
             ChatScreen(chatId: state.pathParameters['id'] ?? ''),
+      ),
+      GoRoute(
+        path: RouteNames.createGroup,
+        builder: (context, state) => const CreateGroupScreen(),
+      ),
+      GoRoute(
+        path: RouteNames.groupInfo,
+        builder: (context, state) =>
+            GroupInfoScreen(chatId: state.pathParameters['id'] ?? ''),
       ),
       GoRoute(
         path: RouteNames.settings,

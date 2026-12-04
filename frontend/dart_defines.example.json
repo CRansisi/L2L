@@ -1,0 +1,6 @@
+{
+  "project": "L2L",
+  "note": "Copy to frontend/dart_defines.json (git-ignored) and fill in. Run: flutter run -d chrome --dart-define-from-file=dart_defines.json",
+  "SUPABASE_URL": "https://YOUR_PROJECT_REF.supabase.co",
+  "SUPABASE_PUBLISHABLE_KEY": "YOUR_SUPABASE_ANON_OR_PUBLISHABLE_KEY"
+}

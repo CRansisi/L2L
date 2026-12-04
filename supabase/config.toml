@@ -1,0 +1,50 @@
+project_id = "l2l"
+
+[api]
+enabled = true
+port = 54321
+schemas = ["public", "graphql_public"]
+max_rows = 1000
+
+[db]
+port = 54322
+major_version = 17
+
+[realtime]
+enabled = true
+
+[storage]
+enabled = true
+file_size_limit = "10MiB"
+
+[auth]
+enabled = true
+site_url = "http://localhost:8080"
+enable_signup = true
+jwt_expiry = 3600
+enable_refresh_token_rotation = true
+
+# Phone OTP login. Real SMS needs a provider (Twilio/MessageBird/Vonage):
+# configure it in the dashboard (Authentication > Providers > Phone).
+[auth.sms]
+enable_signup = true
+enable_confirmations = true
+
+# Local/dev only: fixed OTP for these numbers so the app works without an SMS provider.
+[auth.sms.test_otp]
+94771234567 = "123456"
+94772345678 = "123456"
+94773456789 = "123456"
+
+[functions.send-message]
+verify_jwt = true
+[functions.retry-translation]
+verify_jwt = true
+# Called by pg_cron / the other functions with the service-role key.
+[functions.process-translation-jobs]
+verify_jwt = false
+[functions.send-notification]
+verify_jwt = false
+# Temporary dev/demo OTP-bypass login (remove when SMS OTP is enabled).
+[functions.dev-login]
+verify_jwt = false

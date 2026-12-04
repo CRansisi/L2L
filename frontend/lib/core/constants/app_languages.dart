@@ -11,6 +11,11 @@ abstract final class AppLanguages {
     name: 'Tamil',
     nativeName: 'தமிழ்',
   );
+  static const english = AppLanguage(
+    code: 'en',
+    name: 'English',
+    nativeName: 'English',
+  );
   static const singlish = AppLanguage(
     code: 'si-Latn',
     name: 'Singlish',
@@ -22,5 +27,14 @@ abstract final class AppLanguages {
     nativeName: 'Tanglish',
   );
 
-  static const supported = [sinhala, tamil, singlish, tanglish];
+  static const supported = [sinhala, tamil, english, singlish, tanglish];
+
+  static AppLanguage? byCode(String? code) {
+    for (final language in supported) {
+      if (language.code == code) {
+        return language;
+      }
+    }
+    return null;
+  }
 }

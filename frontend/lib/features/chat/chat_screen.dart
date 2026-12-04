@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../core/constants/app_strings.dart';
+import '../../core/router/route_names.dart';
 import '../../models/message.dart';
+import '../../providers/backend_providers.dart';
 import '../../providers/chats_provider.dart';
-import '../../providers/contacts_provider.dart';
 import '../../providers/profile_provider.dart';
 import '../../providers/settings_provider.dart';
 import '../../shared/widgets/empty_state.dart';
@@ -23,48 +25,113 @@ class ChatScreen extends ConsumerStatefulWidget {
 }
 
 class _ChatScreenState extends ConsumerState<ChatScreen> {
-  bool _isFavourite = false;
-  final List<Message> _localMessages = [];
+  Message? _replyTo;
 
   void _sendMessage(String text) {
-    setState(() {
-      _localMessages.add(
-        Message(
-          id: DateTime.now().microsecondsSinceEpoch.toString(),
-          text: text,
-          isOutgoing: true,
+    final reply = _replyTo;
+    setState(() => _replyTo = null);
+    ref.read(messagesProvider(widget.chatId).notifier).send(
+          text,
+          replyToId: reply?.id,
+          replyPreview: reply?.originalText ?? reply?.text,
+        );
+  }
+
+  Future<void> _toggleFavourite(bool value) async {
+    final repo = ref.read(repositoryProvider);
+    if (repo == null) {
+      return;
+    }
+    await repo.setFavourite(widget.chatId, value);
+    await ref.read(chatsProvider.notifier).refresh();
+  }
+
+  Future<void> _report(Message message) async {
+    final repo = ref.read(repositoryProvider);
+    final translationId = message.translationId;
+    if (repo == null || translationId == null) {
+      return;
+    }
+    final controller = TextEditingController();
+    final rating = await showDialog<int>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text(AppStrings.reportTranslation),
+        content: TextField(
+          controller: controller,
+          maxLines: 3,
+          decoration: const InputDecoration(
+            labelText: AppStrings.correctedTranslation,
+          ),
         ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text(AppStrings.cancel),
+          ),
+          IconButton(
+            tooltip: 'Bad translation',
+            onPressed: () => Navigator.pop(context, 1),
+            icon: const Icon(Icons.thumb_down_outlined),
+          ),
+          IconButton(
+            tooltip: 'Good translation',
+            onPressed: () => Navigator.pop(context, 5),
+            icon: const Icon(Icons.thumb_up_outlined),
+          ),
+        ],
+      ),
+    );
+    final correction = controller.text.trim();
+    controller.dispose();
+    if (rating == null) {
+      return;
+    }
+    try {
+      await repo.submitFeedback(
+        translationId: translationId,
+        rating: rating,
+        correctedTranslation: correction,
       );
-    });
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text(AppStrings.feedbackThanks)),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text(AppStrings.actionFailed)),
+        );
+      }
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final chats = ref.watch(chatsProvider);
-    final contacts = ref.watch(contactsProvider);
-    final matchingChats = chats.where((item) => item.id == widget.chatId);
-    final matchingContacts =
-        contacts.where((item) => item.id == widget.chatId);
-    final chat = matchingChats.isEmpty ? null : matchingChats.first;
-    final contact =
-        matchingContacts.isEmpty ? null : matchingContacts.first;
+    final matching = chats.where((item) => item.id == widget.chatId);
+    final chat = matching.isEmpty ? null : matching.first;
     final profile = ref.watch(profileProvider);
-    final messages = [
-      ...ref.watch(messagesProvider(widget.chatId)),
-      ..._localMessages,
-    ];
+    final notifier = ref.read(messagesProvider(widget.chatId).notifier);
+    final messages = ref.watch(messagesProvider(widget.chatId));
     final settings = ref.watch(settingsProvider);
     final isTyping = ref.watch(typingProvider(widget.chatId));
-    final name = chat?.name ?? contact?.name ?? '';
-    final photoPath = chat?.photoPath ?? contact?.photoPath;
     final language =
         profile?.preferredLanguage?.nativeName ?? AppStrings.languageLabel;
+    final isGroup = chat?.isGroup ?? false;
+    final showLoadEarlier = notifier.hasMore && messages.isNotEmpty;
+    final headerCount = showLoadEarlier ? 1 : 0;
     return Scaffold(
       appBar: ChatAppBar(
-        name: name,
-        photoPath: photoPath,
-        isFavourite: _isFavourite,
-        onFavouriteChanged: (value) => setState(() => _isFavourite = value),
+        name: chat?.name ?? '',
+        photoPath: chat?.photoPath,
+        isFavourite: chat?.isFavourite ?? false,
+        onFavouriteChanged: _toggleFavourite,
+        onTitleTap: isGroup
+            ? () => context.push(RouteNames.groupInfo
+                .replaceFirst(':id', Uri.encodeComponent(widget.chatId)))
+            : null,
       ),
       body: Column(
         children: [
@@ -76,16 +143,38 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                   )
                 : ListView.builder(
                     padding: const EdgeInsets.all(12),
-                    itemCount: messages.length + (isTyping ? 1 : 0),
+                    itemCount: headerCount + messages.length + (isTyping ? 1 : 0),
                     itemBuilder: (context, index) {
-                      if (isTyping && index == messages.length) {
+                      if (showLoadEarlier && index == 0) {
+                        return TextButton(
+                          onPressed: notifier.loadOlder,
+                          child: const Text(AppStrings.loadEarlier),
+                        );
+                      }
+                      final i = index - headerCount;
+                      if (isTyping && i == messages.length) {
                         return const TypingIndicator();
                       }
-                      final message = messages[index];
+                      final message = messages[i];
                       return MessageBubble(
+                        key: ValueKey(message.id),
                         message: message,
-                        isGroup: chat?.isGroup ?? false,
+                        isGroup: isGroup,
                         showOriginalByDefault: settings.showOriginalByDefault,
+                        onReply: message.status == DeliveryStatus.sending ||
+                                message.status == DeliveryStatus.failed
+                            ? null
+                            : () => setState(() => _replyTo = message),
+                        onReport: () => _report(message),
+                        onRetryTranslation: message.translationId == null
+                            ? null
+                            : () async {
+                                await ref
+                                    .read(repositoryProvider)
+                                    ?.retryTranslation(message.translationId!);
+                                await notifier.reload();
+                              },
+                        onRetrySend: () => notifier.retrySend(message.id),
                       );
                     },
                   ),
@@ -98,6 +187,25 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               textAlign: TextAlign.center,
             ),
           ),
+          if (_replyTo != null)
+            ListTile(
+              dense: true,
+              leading: const Icon(Icons.reply),
+              title: Text(
+                '${AppStrings.replyingTo} ${_replyTo!.isOutgoing ? '' : (_replyTo!.senderName ?? '')}'
+                    .trim(),
+              ),
+              subtitle: Text(
+                _replyTo!.originalText ?? _replyTo!.text,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              trailing: IconButton(
+                tooltip: AppStrings.cancel,
+                onPressed: () => setState(() => _replyTo = null),
+                icon: const Icon(Icons.close),
+              ),
+            ),
           MessageComposer(onSend: _sendMessage),
         ],
       ),

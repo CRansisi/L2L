@@ -6,6 +6,8 @@ abstract final class RouteNames {
   static const home = '/home';
   static const contacts = '/contacts';
   static const chat = '/chat/:id';
+  static const createGroup = '/new-group';
+  static const groupInfo = '/chat/:id/info';
   static const settings = '/settings';
   static const account = '/settings/account';
   static const chatHistory = '/settings/chat-history';

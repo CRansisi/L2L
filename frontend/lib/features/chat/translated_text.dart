@@ -12,6 +12,8 @@ class TranslatedText extends StatelessWidget {
     required this.hasFailed,
     required this.showOriginal,
     required this.onToggleOriginal,
+    this.isPending = false,
+    this.onRetry,
     super.key,
   });
 
@@ -22,12 +24,14 @@ class TranslatedText extends StatelessWidget {
   final bool hasFailed;
   final bool showOriginal;
   final VoidCallback onToggleOriginal;
+  final bool isPending;
+  final VoidCallback? onRetry;
 
   @override
   Widget build(BuildContext context) {
     final strings = Theme.of(context).colorScheme;
     final displayedText =
-        hasFailed || showOriginal ? originalText : translatedText;
+        hasFailed || isPending || showOriginal ? originalText : translatedText;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -35,7 +39,15 @@ class TranslatedText extends StatelessWidget {
           SelectableText(displayedText)
         else
           const Text(AppStrings.noOriginalAvailable),
-        if (hasFailed)
+        if (isPending)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(
+              AppStrings.translating,
+              style: Theme.of(context).textTheme.labelSmall,
+            ),
+          )
+        else if (hasFailed) ...[
           Padding(
             padding: const EdgeInsets.only(top: 6),
             child: Text(
@@ -45,8 +57,19 @@ class TranslatedText extends StatelessWidget {
                   .labelMedium
                   ?.copyWith(color: strings.error),
             ),
-          )
-        else ...[
+          ),
+          if (onRetry != null)
+            TextButton(
+              onPressed: onRetry,
+              style: const ButtonStyle(
+                minimumSize: WidgetStatePropertyAll(Size(48, 48)),
+                padding: WidgetStatePropertyAll(EdgeInsets.zero),
+                alignment: Alignment.centerLeft,
+              ),
+              child: const Text(AppStrings.retry),
+            ),
+        ] else ...[
+          if (sourceLanguage.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(top: 6),
             child: Text(

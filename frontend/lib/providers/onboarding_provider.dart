@@ -1,8 +1,15 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../core/backend/supabase_config.dart';
+import 'backend_providers.dart';
+
+/// True when a Supabase session already exists, so returning users skip onboarding.
 class OnboardingNotifier extends Notifier<bool> {
   @override
-  bool build() => false;
+  bool build() {
+    final repo = ref.read(repositoryProvider);
+    return SupabaseConfig.initialized && (repo?.isSignedIn ?? false);
+  }
 
   void complete() => state = true;
 

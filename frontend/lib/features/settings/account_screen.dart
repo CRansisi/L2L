@@ -13,6 +13,8 @@ import '../../core/theme/app_text_styles.dart';
 import '../../core/utils/validators.dart';
 import '../../models/app_language.dart';
 import '../../models/user_profile.dart';
+import '../../providers/backend_providers.dart';
+import '../../providers/chats_provider.dart';
 import '../../providers/onboarding_provider.dart';
 import '../../providers/profile_provider.dart';
 import '../../shared/widgets/app_text_field.dart';
@@ -98,8 +100,27 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
     });
   }
 
-  void _save() {
+  Future<void> _save() async {
     if (!(_formKey.currentState?.validate() ?? false)) {
+      return;
+    }
+    final repo = ref.read(repositoryProvider);
+    if (repo != null && repo.isSignedIn) {
+      try {
+        await repo.updateProfile(
+          name: _nameController.text.trim(),
+          languageCode: _language?.code,
+        );
+      } catch (_) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text(AppStrings.actionFailed)),
+          );
+        }
+        return;
+      }
+    }
+    if (!mounted) {
       return;
     }
     ref.read(profileProvider.notifier).updateProfile(
@@ -111,6 +132,8 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
             contactsAccess: _contactsAccess,
           ),
         );
+    // Existing messages are re-translated lazily into the new language.
+    ref.invalidate(chatsProvider);
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text(AppStrings.saved)),
     );
@@ -136,6 +159,15 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
         ) ??
         false;
     if (confirmed && mounted) {
+      final repo = ref.read(repositoryProvider);
+      try {
+        await repo?.signOut();
+      } catch (_) {
+        // Local state is cleared below regardless.
+      }
+      if (!mounted) {
+        return;
+      }
       ref.read(onboardingProvider.notifier).reset();
       ref.read(profileProvider.notifier).clear();
       context.go(RouteNames.splash);

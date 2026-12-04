@@ -9,6 +9,7 @@ import '../../core/constants/app_limits.dart';
 import '../../core/constants/app_strings.dart';
 import '../../core/router/route_names.dart';
 import '../../core/theme/app_text_styles.dart';
+import '../../providers/backend_providers.dart';
 import '../../providers/profile_provider.dart';
 import '../../shared/widgets/app_text_field.dart';
 
@@ -52,25 +53,78 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
     });
   }
 
-  void _verify(String code) {
-    if (code.length == AppLimits.otpDigits) {
-      final callback = widget.onCodeComplete;
-      if (callback == null) {
-        setState(() => _errorText = AppStrings.verificationPlaceholder);
-      } else {
-        callback(code);
+  bool _verifying = false;
+
+  Future<void> _verify(String code) async {
+    if (code.length != AppLimits.otpDigits) {
+      if (_errorText != null) {
+        setState(() => _errorText = null);
       }
-    } else if (_errorText != null) {
-      setState(() => _errorText = null);
+      return;
+    }
+    final callback = widget.onCodeComplete;
+    if (callback != null) {
+      callback(code);
+      return;
+    }
+    final repo = ref.read(repositoryProvider);
+    if (repo == null) {
+      setState(() => _errorText = AppStrings.verificationPlaceholder);
+      return;
+    }
+    if (_verifying) {
+      return;
+    }
+    final profile = ref.read(profileProvider);
+    setState(() {
+      _verifying = true;
+      _errorText = null;
+    });
+    try {
+      await repo.verifyOtp(
+        phone: '${AppStrings.countryCode}${profile?.phone ?? ''}',
+        code: code,
+      );
+      // Existing users may have a different name/language stored; apply the
+      // values they just entered.
+      await repo.updateProfile(
+        name: profile?.name ?? '',
+        languageCode: profile?.preferredLanguage?.code,
+      );
+      if (mounted) {
+        context.go(RouteNames.contactsPermission);
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _verifying = false;
+          _errorText = AppStrings.codeInvalid;
+        });
+      }
     }
   }
 
-  void _resend() {
+  Future<void> _resend() async {
     setState(() {
       _secondsRemaining = AppLimits.resendSeconds;
       _errorText = null;
     });
     _startCountdown();
+    final repo = ref.read(repositoryProvider);
+    final profile = ref.read(profileProvider);
+    if (repo != null && profile != null) {
+      try {
+        await repo.sendOtp(
+          phone: '${AppStrings.countryCode}${profile.phone}',
+          name: profile.name,
+          languageCode: profile.preferredLanguage?.code ?? 'en',
+        );
+      } catch (_) {
+        if (mounted) {
+          setState(() => _errorText = AppStrings.otpSendFailed);
+        }
+      }
+    }
   }
 
   @override

@@ -13,6 +13,8 @@ import '../../core/theme/app_text_styles.dart';
 import '../../core/utils/validators.dart';
 import '../../models/app_language.dart';
 import '../../models/user_profile.dart';
+import '../../providers/backend_providers.dart';
+import '../../providers/onboarding_provider.dart';
 import '../../providers/profile_provider.dart';
 import '../../shared/widgets/app_text_field.dart';
 import '../../shared/widgets/language_selector.dart';
@@ -74,21 +76,51 @@ class _CreateAccountScreenState extends ConsumerState<CreateAccountScreen> {
     }
   }
 
-  void _continue() {
+  bool _sending = false;
+
+  Future<void> _continue() async {
     final valid = _formKey.currentState?.validate() ?? false;
     setState(() => _languageError = _language == null);
-    if (!valid || _language == null) {
+    final language = _language;
+    if (!valid || language == null || _sending) {
       return;
     }
+    final name = _nameController.text.trim();
+    final phone = _phoneController.text.trim();
     ref.read(profileProvider.notifier).updateProfile(
           UserProfile(
-            name: _nameController.text.trim(),
-            phone: _phoneController.text.trim(),
+            name: name,
+            phone: phone,
             photoPath: _photoPath,
-            preferredLanguage: _language,
+            preferredLanguage: language,
           ),
         );
-    context.go(RouteNames.otp);
+    final repo = ref.read(repositoryProvider);
+    if (repo != null) {
+      setState(() => _sending = true);
+      try {
+        await repo.devLogin(
+          phone: '${AppStrings.countryCode}$phone',
+          name: name,
+          languageCode: language.code,
+        );
+      } catch (_) {
+        if (mounted) {
+          setState(() => _sending = false);
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text(AppStrings.actionFailed)),
+          );
+        }
+        return;
+      }
+      if (mounted) {
+        setState(() => _sending = false);
+      }
+    }
+    if (mounted) {
+      ref.read(onboardingProvider.notifier).complete();
+      context.go(RouteNames.home);
+    }
   }
 
   @override
@@ -158,7 +190,7 @@ class _CreateAccountScreenState extends ConsumerState<CreateAccountScreen> {
               const SizedBox(height: 20),
               PrimaryButton(
                 label: AppStrings.createAccount,
-                onPressed: _continue,
+                onPressed: _sending ? null : _continue,
               ),
             ],
           ),

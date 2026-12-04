@@ -9,6 +9,7 @@ class ChatAppBar extends StatelessWidget implements PreferredSizeWidget {
     required this.isFavourite,
     required this.onFavouriteChanged,
     this.photoPath,
+    this.onTitleTap,
     super.key,
   });
 
@@ -16,6 +17,7 @@ class ChatAppBar extends StatelessWidget implements PreferredSizeWidget {
   final String? photoPath;
   final bool isFavourite;
   final ValueChanged<bool> onFavouriteChanged;
+  final VoidCallback? onTitleTap;
 
   @override
   Size get preferredSize => const Size.fromHeight(kToolbarHeight);
@@ -24,12 +26,15 @@ class ChatAppBar extends StatelessWidget implements PreferredSizeWidget {
   Widget build(BuildContext context) {
     return AppBar(
       titleSpacing: 0,
-      title: Row(
-        children: [
-          AppAvatar(name: name, photoPath: photoPath, radius: 20),
-          const SizedBox(width: 12),
-          Expanded(child: Text(name)),
-        ],
+      title: InkWell(
+        onTap: onTitleTap,
+        child: Row(
+          children: [
+            AppAvatar(name: name, photoPath: photoPath, radius: 20),
+            const SizedBox(width: 12),
+            Expanded(child: Text(name)),
+          ],
+        ),
       ),
       actions: [
         IconButton(

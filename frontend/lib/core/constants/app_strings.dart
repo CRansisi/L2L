@@ -1,5 +1,5 @@
 abstract final class AppStrings {
-  static const appName = 'BhashaBridge';
+  static const appName = 'Link To Lanka';
   static const createAccount = 'Create account';
   static const createAccountTitle = 'Create your account';
   static const verifyNumber = 'Verify your number';
@@ -9,11 +9,11 @@ abstract final class AppStrings {
   static const editDetails = 'Edit details';
   static const contactsPermissionTitle = 'Find people you know';
   static const contactsPermissionBody =
-      'Allow contacts access to find people who use BhashaBridge.';
+      'Allow contacts access to find people who use Link To Lanka.';
   static const allow = 'Allow';
   static const allowAccess = 'Allow access';
   static const notNow = 'Not now';
-  static const home = 'BhashaBridge';
+  static const home = 'Link To Lanka';
   static const settings = 'Settings';
   static const contacts = 'Contacts';
   static const search = 'Search';
@@ -89,6 +89,30 @@ abstract final class AppStrings {
   static const usedSpace = 'Used space';
   static const verify = 'Verify';
   static const noOriginalAvailable = 'Original text is unavailable.';
+  static const tagline = 'Different Languages. One Conversation.';
+  static const translating = 'Translating…';
+  static const retry = 'Retry';
+  static const notSent = 'Not sent. Tap to retry.';
+  static const reply = 'Reply';
+  static const replyingTo = 'Replying to';
+  static const reportTranslation = 'Report translation';
+  static const feedbackThanks = 'Thanks for your feedback.';
+  static const correctedTranslation = 'Suggested correction (optional)';
+  static const loadEarlier = 'Load earlier messages';
+  static const newGroup = 'New group';
+  static const groupName = 'Group name';
+  static const createGroup = 'Create group';
+  static const groupInfo = 'Group info';
+  static const addMembers = 'Add members';
+  static const makeAdmin = 'Make admin';
+  static const removeAdmin = 'Remove admin';
+  static const removeMember = 'Remove from group';
+  static const leaveGroup = 'Leave group';
+  static const messageDeleted = 'This message was deleted.';
+  static const aiNotice = 'Messages are processed by external AI services (Google Gemini) to translate them. Link To Lanka is not end-to-end encrypted.';
+  static const actionFailed = 'Something went wrong. Please try again.';
+  static const codeInvalid = 'That code is not valid. Try again.';
+  static const otpSendFailed = 'Could not send the code. Check your connection.';
 
   static String messageCharacterCount(int current, int maximum) =>
       messageCharacterCountLabel
