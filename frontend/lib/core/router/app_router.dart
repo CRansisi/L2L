@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../features/chat/chat_screen.dart';
 import '../../features/chat/group_info_screen.dart';
+import '../../features/chat/join_group_screen.dart';
 import '../../features/contacts/contacts_screen.dart';
 import '../../features/contacts/create_group_screen.dart';
 import '../../features/home/home_screen.dart';
@@ -20,6 +21,7 @@ import '../../features/settings/edit_profile_screen.dart';
 import '../../features/settings/notifications_screen.dart';
 import '../../features/settings/settings_screen.dart';
 import '../../features/settings/storage_screen.dart';
+import '../../providers/backend_providers.dart';
 import '../../providers/onboarding_provider.dart';
 import '../constants/app_strings.dart';
 import 'route_names.dart';
@@ -35,10 +37,33 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           path == RouteNames.otp ||
           path == RouteNames.contactsPermission;
       if (!onboardingComplete && !isOnboardingRoute) {
+        if (path.startsWith('/join/')) {
+          final rawToken = state.pathParameters['token'] ??
+              path.substring('/join/'.length);
+          final cleanRaw = rawToken.split('/').first;
+          final decoded = Uri.decodeComponent(cleanRaw).trim();
+          if (decoded.isNotEmpty &&
+              ref.read(pendingInviteTokenProvider) != decoded) {
+            Future.microtask(
+              () => ref.read(pendingInviteTokenProvider.notifier).state =
+                  decoded,
+            );
+          }
+        }
         return RouteNames.splash;
       }
-      if (onboardingComplete && isOnboardingRoute) {
-        return RouteNames.home;
+      if (onboardingComplete &&
+          (isOnboardingRoute || path == RouteNames.home)) {
+        final pendingToken = ref.read(pendingInviteTokenProvider);
+        if (pendingToken != null && pendingToken.isNotEmpty) {
+          return RouteNames.joinGroup.replaceFirst(
+            ':token',
+            Uri.encodeComponent(pendingToken),
+          );
+        }
+        if (isOnboardingRoute) {
+          return RouteNames.home;
+        }
       }
       return null;
     },
@@ -80,6 +105,12 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: RouteNames.groupInfo,
         builder: (context, state) =>
             GroupInfoScreen(chatId: state.pathParameters['id'] ?? ''),
+      ),
+      GoRoute(
+        path: RouteNames.joinGroup,
+        builder: (context, state) => JoinGroupScreen(
+          token: Uri.decodeComponent(state.pathParameters['token'] ?? ''),
+        ),
       ),
       GoRoute(
         path: RouteNames.settings,

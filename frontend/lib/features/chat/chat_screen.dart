@@ -18,6 +18,7 @@ import '../../shared/widgets/empty_state.dart';
 import 'chat_app_bar.dart';
 import 'message_bubble.dart';
 import 'message_composer.dart';
+import 'system_event_bubble.dart';
 import 'typing_indicator.dart';
 import 'voice_snippet_panel.dart';
 
@@ -245,8 +246,17 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                         return const TypingIndicator();
                       }
                       final message = messages[i];
+                      if (message.isSystemEvent) {
+                        return SystemEventBubble(
+                          key: ValueKey('event:${message.id}'),
+                          message: message,
+                          currentUserId: currentUserId,
+                          compactMode: settings.compactMode,
+                        );
+                      }
                       final previous = i > 0 ? messages[i - 1] : null;
                       final sameSenderAsPrevious = previous != null &&
+                          !previous.isSystemEvent &&
                           !previous.isOutgoing &&
                           !message.isOutgoing &&
                           ((message.senderId != null &&

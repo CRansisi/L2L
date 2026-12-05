@@ -8,6 +8,7 @@ abstract final class RouteNames {
   static const chat = '/chat/:id';
   static const createGroup = '/new-group';
   static const groupInfo = '/chat/:id/info';
+  static const joinGroup = '/join/:token';
   static const settings = '/settings';
   static const editProfile = '/settings/profile';
   static const account = '/settings/account';
