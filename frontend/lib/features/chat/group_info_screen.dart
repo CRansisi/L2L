@@ -1215,11 +1215,23 @@ class _GroupInviteLinkSheetState extends State<_GroupInviteLinkSheet> {
 
   Future<void> _shareLink(String url) async {
     final shareText = 'Join "${widget.groupName}" on Link2Lanka: $url';
-    await Clipboard.setData(ClipboardData(text: shareText));
-    if (mounted) {
-      setState(() => _statusMessage = AppStrings.inviteMessageCopied);
-      widget.onMessage(AppStrings.inviteMessageCopied);
-    }
+    final sentCount = await showModalBottomSheet<int>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => _ShareInviteToChatSheet(
+        currentConversationId: widget.conversationId,
+        shareText: shareText,
+        repo: widget.repo,
+        errorMapper: widget.errorMapper,
+      ),
+    );
+    if (!mounted || sentCount == null || sentCount <= 0) return;
+    final msg = sentCount == 1
+        ? 'Invite link sent to 1 chat'
+        : 'Invite link sent to $sentCount chats';
+    setState(() => _statusMessage = msg);
+    widget.onMessage(msg);
   }
 
   Future<void> _confirmReset() async {
@@ -1451,6 +1463,230 @@ class _GroupInviteLinkSheetState extends State<_GroupInviteLinkSheet> {
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ShareInviteToChatSheet extends StatefulWidget {
+  const _ShareInviteToChatSheet({
+    required this.currentConversationId,
+    required this.shareText,
+    required this.repo,
+    required this.errorMapper,
+  });
+
+  final String currentConversationId;
+  final String shareText;
+  final L2LRepository repo;
+  final String Function(Object error) errorMapper;
+
+  @override
+  State<_ShareInviteToChatSheet> createState() =>
+      _ShareInviteToChatSheetState();
+}
+
+class _ShareInviteToChatSheetState extends State<_ShareInviteToChatSheet> {
+  final TextEditingController _searchController = TextEditingController();
+  final Set<String> _selectedIds = {};
+  List<dynamic> _chats = [];
+  bool _loading = true;
+  bool _sending = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadChats();
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadChats() async {
+    try {
+      final all = await widget.repo.listConversations();
+      if (!mounted) return;
+      setState(() {
+        _chats = all
+            .where((c) => !c.isGroup && c.id != widget.currentConversationId)
+            .toList(growable: false);
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = widget.errorMapper(e);
+        _loading = false;
+      });
+    }
+  }
+
+  Future<void> _send() async {
+    if (_selectedIds.isEmpty || _sending) return;
+    setState(() {
+      _sending = true;
+      _error = null;
+    });
+    var sent = 0;
+    try {
+      final now = DateTime.now().microsecondsSinceEpoch;
+      for (final chatId in _selectedIds) {
+        final rawHex = (now + sent).toRadixString(16).padLeft(12, '0');
+        final tsHex = rawHex.substring(rawHex.length - 12);
+        final clientUuid =
+            '${tsHex.substring(0, 8)}-${tsHex.substring(8, 12)}-4000-8000-$tsHex';
+        await widget.repo.sendMessage(
+          conversationId: chatId,
+          clientMessageId: clientUuid,
+          text: widget.shareText,
+        );
+        sent++;
+      }
+      if (mounted) Navigator.pop(context, sent);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _sending = false;
+        _error = widget.errorMapper(e);
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final query = _searchController.text.trim().toLowerCase();
+    final filtered = query.isEmpty
+        ? _chats
+        : _chats
+              .where((c) => (c.name as String).toLowerCase().contains(query))
+              .toList(growable: false);
+
+    return SafeArea(
+      child: SizedBox(
+        height: MediaQuery.of(context).size.height * 0.72,
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Send invite to...',
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  TextButton.icon(
+                    onPressed: _sending
+                        ? null
+                        : () async {
+                            await Clipboard.setData(
+                              ClipboardData(text: widget.shareText),
+                            );
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text(AppStrings.inviteMessageCopied),
+                                ),
+                              );
+                            }
+                          },
+                    icon: const Icon(Icons.copy_outlined, size: 18),
+                    label: const Text('Copy'),
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: TextField(
+                controller: _searchController,
+                onChanged: (_) => setState(() {}),
+                decoration: const InputDecoration(
+                  hintText: 'Search chats...',
+                  prefixIcon: Icon(Icons.search),
+                  isDense: true,
+                ),
+              ),
+            ),
+            if (_error != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                child: Text(
+                  _error!,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+              ),
+            const SizedBox(height: 8),
+            Expanded(
+              child: _loading
+                  ? const Center(child: CircularProgressIndicator())
+                  : filtered.isEmpty
+                  ? const Center(child: Text('No chats found'))
+                  : ListView.builder(
+                      itemCount: filtered.length,
+                      itemBuilder: (_, index) {
+                        final chat = filtered[index];
+                        final selected = _selectedIds.contains(chat.id);
+                        return CheckboxListTile(
+                          value: selected,
+                          onChanged: _sending
+                              ? null
+                              : (checked) {
+                                  setState(() {
+                                    if (checked ?? false) {
+                                      _selectedIds.add(chat.id);
+                                    } else {
+                                      _selectedIds.remove(chat.id);
+                                    }
+                                  });
+                                },
+                          secondary: AppAvatar(
+                            name: chat.name,
+                            photoPath: chat.photoPath,
+                            isGroup: chat.isGroup,
+                          ),
+                          title: Text(
+                            chat.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          subtitle: Text(
+                            chat.isGroup ? 'Group' : 'Direct chat',
+                          ),
+                        );
+                      },
+                    ),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  onPressed: (_selectedIds.isEmpty || _sending) ? null : _send,
+                  icon: _sending
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.send),
+                  label: Text(
+                    _selectedIds.isEmpty
+                        ? 'Select chats to send'
+                        : 'Send (${_selectedIds.length})',
+                  ),
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );
