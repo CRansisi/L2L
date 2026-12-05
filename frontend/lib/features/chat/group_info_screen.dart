@@ -60,6 +60,7 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
     try {
       await action(repo);
       await _load();
+      ref.invalidate(groupMembersProvider(widget.chatId));
       await ref.read(chatsProvider.notifier).refresh();
     } catch (_) {
       if (mounted) {

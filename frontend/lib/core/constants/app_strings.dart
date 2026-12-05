@@ -34,6 +34,8 @@ abstract final class AppStrings {
   static const deletePhoto = 'Delete Photo';
   static const cameraPermissionDenied =
       'Camera permission is required to take a photo.';
+  static const galleryPermissionDenied =
+      'Photos permission is required to choose a picture.';
   static const cameraUnavailable =
       'Camera capture is unavailable on this device.';
   static const openSettings = 'Open Settings';
@@ -198,6 +200,21 @@ abstract final class AppStrings {
   static const otpSendFailed = 'Could not send the code. Check your connection.';
   static const directChatSubtitle = 'Direct chat';
   static const groupChatSubtitle = 'Group chat';
+  static const you = 'You';
+  static const noUnreadChatsTitle = 'No unread chats';
+  static const noUnreadChatsSubtitle = "You're all caught up.";
+  static const addToFavouritesTitle = 'Add to Favourites';
+  static const addToFavourites = 'Add to Favourites';
+  static const addToFavouritesSubtitle =
+      'Make it easy to find the people and groups that matter most across Link2Lanka.';
+  static const addToFavouritesInfo =
+      "Add as many people or groups as you want. Only you can see who's included on your lists.";
+  static const recentChats = 'Recent chats';
+  static const searchChatsHint = 'Search name or chat';
+  static const noGroupsTitle = 'No group chats yet';
+  static const noGroupsSubtitle =
+      'Create a group to chat across Sinhala, Tamil, and English together on Link2Lanka.';
+  static const viewAllChats = 'View all chats';
   static const phoneReadOnlyHint = 'Phone number cannot be changed';
   static const voiceRecordTooltip = 'Record voice snippet';
   static const voiceStopTooltip = 'Stop recording';

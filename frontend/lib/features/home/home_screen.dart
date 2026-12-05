@@ -9,6 +9,8 @@ import '../../core/utils/notification_feedback_service.dart';
 import '../../providers/chats_provider.dart';
 import '../../providers/filter_provider.dart';
 import '../../shared/widgets/empty_state.dart';
+import 'add_favourites_sheet.dart';
+import 'chat_filter_empty_state.dart';
 import 'chat_list_tile.dart';
 import 'filter_chips.dart';
 import 'search_field.dart';
@@ -28,6 +30,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   void dispose() {
     _searchController.dispose();
     super.dispose();
+  }
+
+  Future<void> _openAddToFavourites() {
+    return showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => const AddFavouritesSheet(),
+    );
   }
 
   @override
@@ -108,12 +119,30 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           ),
           Expanded(
             child: visibleChats.isEmpty
-                ? EmptyState(
-                    message: _query.isEmpty && filter == ChatFilter.all
-                        ? AppStrings.noChats
-                        : AppStrings.noResults,
-                    icon: Icons.chat_bubble_outline,
-                  )
+                ? (_query.isEmpty && filter != ChatFilter.all
+                    ? ChatFilterEmptyState(
+                        filter: filter,
+                        onViewAllChats: () => ref
+                            .read(filterProvider.notifier)
+                            .select(ChatFilter.all),
+                        onAddToFavourites: _openAddToFavourites,
+                        onCreateGroup: () =>
+                            context.push(RouteNames.createGroup),
+                      )
+                    : EmptyState(
+                        message: _query.isEmpty
+                            ? AppStrings.noChats
+                            : AppStrings.noResults,
+                        icon: Icons.chat_bubble_outline,
+                        actionLabel:
+                            _query.isNotEmpty ? AppStrings.clearSearch : null,
+                        onAction: _query.isNotEmpty
+                            ? () {
+                                _searchController.clear();
+                                setState(() => _query = '');
+                              }
+                            : null,
+                      ))
                 : ListView.separated(
                     itemCount: visibleChats.length,
                     separatorBuilder: (_, _) => const Divider(indent: 80),
@@ -130,10 +159,51 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           ),
         ],
       ),
-      floatingActionButton: FloatingActionButton(
-        tooltip: AppStrings.contacts,
-        onPressed: () => context.push(RouteNames.contacts),
-        child: const Icon(Icons.add_comment_outlined, size: 26),
+      floatingActionButton: Container(
+        width: 58,
+        height: 58,
+        decoration: BoxDecoration(
+          gradient: const LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              Color(0xFF14A3B8),
+              AppColors.primary,
+              AppColors.primaryDeep,
+            ],
+          ),
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(
+            color: Colors.white.withValues(alpha: 0.24),
+            width: 1,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: AppColors.primary.withValues(alpha: 0.34),
+              blurRadius: 16,
+              offset: const Offset(0, 6),
+            ),
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.08),
+              blurRadius: 4,
+              offset: const Offset(0, 2),
+            ),
+          ],
+        ),
+        child: FloatingActionButton(
+          tooltip: AppStrings.contacts,
+          elevation: 0,
+          hoverElevation: 0,
+          focusElevation: 0,
+          highlightElevation: 0,
+          backgroundColor: Colors.transparent,
+          foregroundColor: Colors.white,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(18),
+          ),
+          onPressed: () => context.push(RouteNames.contacts),
+          child: const Icon(Icons.add_comment_outlined, size: 25),
+        ),
       ),
     );
   }

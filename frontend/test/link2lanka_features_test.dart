@@ -3,6 +3,7 @@ import 'package:bhasha_bridge/core/constants/app_strings.dart';
 import 'package:bhasha_bridge/core/router/route_names.dart';
 import 'package:bhasha_bridge/core/theme/app_theme.dart';
 import 'package:bhasha_bridge/core/utils/notification_feedback_service.dart';
+import 'package:bhasha_bridge/data/l2l_repository.dart';
 import 'package:bhasha_bridge/features/chat/chat_app_bar.dart';
 import 'package:bhasha_bridge/features/chat/chat_screen.dart';
 import 'package:bhasha_bridge/features/chat/message_bubble.dart';
@@ -23,6 +24,7 @@ import 'package:bhasha_bridge/models/chat.dart';
 import 'package:bhasha_bridge/models/chat_storage_info.dart';
 import 'package:bhasha_bridge/models/message.dart';
 import 'package:bhasha_bridge/models/user_profile.dart';
+import 'package:bhasha_bridge/providers/backend_providers.dart';
 import 'package:bhasha_bridge/providers/chats_provider.dart';
 import 'package:bhasha_bridge/providers/filter_provider.dart';
 import 'package:bhasha_bridge/providers/profile_provider.dart';
@@ -156,7 +158,7 @@ void main() {
       expect(find.text('1'), findsNWidgets(2));
     });
 
-    testWidgets('HomeScreen uses rounded-square add-chat FAB icon',
+    testWidgets('HomeScreen uses rounded-square add-chat FAB icon and 64px header',
         (tester) async {
       await tester.pumpWidget(
         ProviderScope(
@@ -171,6 +173,68 @@ void main() {
       );
 
       expect(find.byIcon(Icons.add_comment_outlined), findsOneWidget);
+      final appBarBox = tester.getSize(find.byType(AppBar));
+      expect(appBarBox.height, 64);
+    });
+
+    testWidgets(
+        'HomeScreen shows custom illustrated empty states for Unread, Favourites, and Groups',
+        (tester) async {
+      final container = ProviderContainer(
+        overrides: [
+          chatsProvider.overrideWith(() => _FakeChatsNotifier(const [
+                Chat(id: 'c1', name: 'Nimal', unreadCount: 0),
+              ])),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: AppTheme.light,
+            home: const HomeScreen(),
+          ),
+        ),
+      );
+
+      container.read(filterProvider.notifier).select(ChatFilter.unread);
+      await tester.pump();
+      expect(find.text(AppStrings.noUnreadChatsTitle), findsOneWidget);
+      expect(find.text(AppStrings.noUnreadChatsSubtitle), findsOneWidget);
+      await tester.tap(find.text(AppStrings.viewAllChats));
+      await tester.pump();
+      expect(container.read(filterProvider), ChatFilter.all);
+      expect(find.text('Nimal'), findsOneWidget);
+
+      container.read(filterProvider.notifier).select(ChatFilter.favourites);
+      await tester.pump();
+      expect(find.text(AppStrings.addToFavouritesSubtitle), findsOneWidget);
+      expect(find.text(AppStrings.viewAllChats), findsNothing);
+      expect(find.textContaining('WhatsApp'), findsNothing);
+
+      final addFavBtn =
+          find.widgetWithText(TextButton, AppStrings.addToFavourites);
+      expect(addFavBtn, findsOneWidget);
+      await tester.tap(addFavBtn);
+      await tester.pumpAndSettle();
+
+      expect(find.text(AppStrings.recentChats), findsOneWidget);
+      await tester.tap(find.text('Nimal').last);
+      await tester.pump();
+      await tester.tap(find.text(AppStrings.done));
+      await tester.pumpAndSettle();
+
+      expect(container.read(chatsProvider).first.isFavourite, isTrue);
+      expect(find.text('Nimal'), findsOneWidget);
+
+      container.read(filterProvider.notifier).select(ChatFilter.groups);
+      await tester.pump();
+      expect(find.text(AppStrings.noGroupsTitle), findsOneWidget);
+      expect(find.text(AppStrings.noGroupsSubtitle), findsOneWidget);
+      expect(find.text(AppStrings.viewAllChats), findsNothing);
+      expect(find.text(AppStrings.createGroup), findsOneWidget);
     });
   });
 
@@ -232,12 +296,18 @@ void main() {
       expect(find.text('+94 771234567'), findsOneWidget);
       expect(find.text(AppStrings.logOut), findsOneWidget);
 
-      // Camera icon opens CameraCaptureScreen directly (no gallery/delete sheet).
+      // Camera icon opens sheet with Camera, Gallery, Delete Photo;
+      // selecting Camera opens CameraCaptureScreen directly.
       await tester.tap(find.byIcon(Icons.camera_alt));
+      await tester.pumpAndSettle();
+      expect(find.text(AppStrings.camera), findsOneWidget);
+      expect(find.text(AppStrings.gallery), findsOneWidget);
+      expect(find.text(AppStrings.deletePhoto), findsOneWidget);
+
+      await tester.tap(find.text(AppStrings.camera));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.byType(CameraCaptureScreen), findsOneWidget);
-      expect(find.text('Gallery'), findsNothing);
       await tester.pageBack();
       await tester.pumpAndSettle();
 
@@ -568,7 +638,98 @@ void main() {
     });
 
     testWidgets(
-        'ChatHistoryScreen shows Font Size preview cards and updates settings',
+        'Group ChatAppBar displays member names for small groups and single-line ellipsis for many members',
+        (tester) async {
+      const smallGroup = Chat(id: 'g_small', name: 'LingoNex', isGroup: true);
+      const largeGroup =
+          Chat(id: 'g_large', name: 'WIE SL SAC x UOJ', isGroup: true);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          key: const ValueKey('small_group'),
+          overrides: [
+            chatsProvider.overrideWith(
+              () => _FakeChatsNotifier([smallGroup, largeGroup]),
+            ),
+            messagesProvider.overrideWith(() => _FakeMessagesNotifier(const [])),
+            sessionUserIdProvider.overrideWith((ref) => Stream.value('u_me')),
+            groupMembersProvider('g_small').overrideWith(
+              (ref) async => const [
+                GroupMember(userId: 'u_me', name: 'Kavinda', role: 'member'),
+                GroupMember(userId: 'u_1', name: 'Miruba', role: 'admin'),
+                GroupMember(
+                    userId: 'u_2', name: 'Nirman-Pugoda', role: 'member'),
+                GroupMember(userId: 'u_3', name: 'Nisansala', role: 'member'),
+              ],
+            ),
+            groupMembersProvider('g_large').overrideWith(
+              (ref) async => [
+                for (var i = 1; i <= 15; i++)
+                  GroupMember(
+                    userId: 'u_$i',
+                    name: 'Member ${i.toString().padLeft(2, '0')} LongName',
+                    role: 'member',
+                  ),
+                const GroupMember(userId: 'u_me', name: 'Kavinda', role: 'member'),
+              ],
+            ),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.light,
+            home: const ChatScreen(chatId: 'g_small'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('Miruba, Nirman-Pugoda, Nisansala, You'),
+        findsOneWidget,
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          key: const ValueKey('large_group'),
+          overrides: [
+            chatsProvider.overrideWith(
+              () => _FakeChatsNotifier([smallGroup, largeGroup]),
+            ),
+            messagesProvider.overrideWith(() => _FakeMessagesNotifier(const [])),
+            sessionUserIdProvider.overrideWith((ref) => Stream.value('u_me')),
+            groupMembersProvider('g_large').overrideWith(
+              (ref) async => [
+                for (var i = 1; i <= 15; i++)
+                  GroupMember(
+                    userId: 'u_$i',
+                    name: 'Member ${i.toString().padLeft(2, '0')} LongName',
+                    role: 'member',
+                  ),
+                const GroupMember(userId: 'u_me', name: 'Kavinda', role: 'member'),
+              ],
+            ),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.light,
+            home: const ChatScreen(chatId: 'g_large'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final subtitleFinder = find.descendant(
+        of: find.byType(ChatAppBar),
+        matching: find.byWidgetPredicate(
+          (w) => w is Text && (w.data?.contains('Member 01 LongName') ?? false),
+        ),
+      );
+      expect(subtitleFinder, findsOneWidget);
+      final subtitleWidget = tester.widget<Text>(subtitleFinder);
+      expect(subtitleWidget.maxLines, 1);
+      expect(subtitleWidget.overflow, TextOverflow.ellipsis);
+    });
+
+    testWidgets(
+        'ChatHistoryScreen arranges font size buttons cleanly with live preview',
         (tester) async {
       final container = ProviderContainer();
       addTearDown(container.dispose);
@@ -583,7 +744,12 @@ void main() {
         ),
       );
 
-      expect(find.text(AppStrings.fontSizePreviewSample), findsNWidgets(4));
+      expect(find.text('Ayubowan! How are you today?'), findsOneWidget);
+      expect(find.text('Doing great, thank you!'), findsOneWidget);
+      expect(find.text(AppStrings.fontSizeSmall), findsOneWidget);
+      expect(find.text(AppStrings.fontSizeMedium), findsOneWidget);
+      expect(find.text(AppStrings.fontSizeLarge), findsOneWidget);
+      expect(find.text(AppStrings.fontSizeExtraLarge), findsOneWidget);
 
       await tester.tap(find.text(AppStrings.fontSizeExtraLarge));
       await tester.pump();
@@ -591,6 +757,10 @@ void main() {
         container.read(settingsProvider).fontSize,
         MessageFontSize.extraLarge,
       );
+      final preview = tester.widget<Text>(
+        find.text('Ayubowan! How are you today?'),
+      );
+      expect(preview.style?.fontSize, MessageFontSize.extraLarge.fontSize);
 
       await tester.ensureVisible(find.text(AppStrings.showOriginalText).last);
       await tester.tap(find.text(AppStrings.showOriginalText).last);

@@ -117,27 +117,6 @@ class SettingsScreen extends ConsumerWidget {
             icon: Icons.storage_outlined,
             onTap: () => context.push(RouteNames.storage),
           ),
-          const Divider(),
-          ListTile(
-            minTileHeight: 64,
-            leading: const Icon(Icons.translate),
-            title: const Text(AppStrings.translationHistory),
-            subtitle: const Text(AppStrings.comingSoon),
-            enabled: false,
-          ),
-          ListTile(
-            minTileHeight: 64,
-            leading: const Icon(Icons.mic_none),
-            title: const Text(AppStrings.voiceInput),
-            subtitle: const Text(AppStrings.voiceAvailableInChat),
-          ),
-          ListTile(
-            minTileHeight: 64,
-            leading: const Icon(Icons.share_outlined),
-            title: const Text(AppStrings.shareTranslation),
-            subtitle: const Text(AppStrings.comingSoon),
-            enabled: false,
-          ),
         ],
       ),
     );
