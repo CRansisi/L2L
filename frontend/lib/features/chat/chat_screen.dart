@@ -1,6 +1,11 @@
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:image_picker/image_picker.dart';
 
 import '../../core/constants/app_languages.dart';
 import '../../core/constants/app_strings.dart';
@@ -12,13 +17,19 @@ import '../../models/message.dart';
 import '../../models/voice_snippet.dart';
 import '../../providers/backend_providers.dart';
 import '../../providers/chats_provider.dart';
+import '../../providers/contacts_provider.dart';
 import '../../providers/profile_provider.dart';
 import '../../providers/settings_provider.dart';
+import '../../providers/storage_provider.dart';
 import '../../providers/voice_snippet_provider.dart';
+import '../../shared/widgets/app_avatar.dart';
 import '../../shared/widgets/empty_state.dart';
+import '../settings/camera_capture_screen.dart';
 import 'chat_app_bar.dart';
 import 'message_bubble.dart';
 import 'message_composer.dart';
+import 'photo_send_preview_screen.dart';
+import 'photo_viewer_screen.dart';
 import 'typing_indicator.dart';
 import 'voice_snippet_panel.dart';
 
@@ -32,6 +43,8 @@ class ChatScreen extends ConsumerStatefulWidget {
 }
 
 class _ChatScreenState extends ConsumerState<ChatScreen> {
+  final _scrollController = ScrollController();
+  final _picker = ImagePicker();
   Message? _replyTo;
   bool _isActiveMember = true;
   ConversationDetails? _details;
@@ -47,6 +60,23 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         ref.read(chatsProvider.notifier).markChatReadLocally(widget.chatId);
       }
     });
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  void _scrollToLatest() {
+    if (!_scrollController.hasClients) {
+      return;
+    }
+    _scrollController.animateTo(
+      0,
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOut,
+    );
   }
 
   Future<void> _syncConversationState() async {
@@ -93,6 +123,226 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           replyToId: reply?.id,
           replyPreview: reply?.originalText ?? reply?.text,
         );
+    _scrollToLatest();
+  }
+
+  Future<void> _confirmAndSendPhotos(List<PendingPhotoItem> items) async {
+    if (items.isEmpty || !mounted) {
+      return;
+    }
+    final chats = ref.read(chatsProvider);
+    final recipient =
+        chats.where((c) => c.id == widget.chatId).firstOrNull?.name ??
+            _details?.name ??
+            '';
+    final confirmed = await Navigator.of(context).push<List<PendingPhotoItem>>(
+      MaterialPageRoute<List<PendingPhotoItem>>(
+        builder: (_) => PhotoSendPreviewScreen(
+          initialPhotos: items,
+          recipientName: recipient,
+        ),
+      ),
+    );
+    if (confirmed == null || confirmed.isEmpty || !mounted) {
+      return;
+    }
+    for (final item in confirmed) {
+      await _sendPhotoBytes(
+        item.bytes,
+        fileName: item.fileName,
+        mimeType: item.mimeType,
+        caption: item.caption,
+      );
+    }
+  }
+
+  Future<void> _sendPhotoBytes(
+    Uint8List bytes, {
+    required String fileName,
+    required String mimeType,
+    String caption = '',
+  }) async {
+    if (!_isActiveMember || _blockStatus.isBlocked) {
+      return;
+    }
+    final reply = _replyTo;
+    setState(() => _replyTo = null);
+    NotificationFeedbackService.instance.playConversationTone(
+      ref.read(settingsProvider),
+    );
+    await ref.read(messagesProvider(widget.chatId).notifier).sendImage(
+          bytes: bytes,
+          fileName: fileName,
+          mimeType: mimeType,
+          caption: caption,
+          replyToId: reply?.id,
+          replyPreview: reply?.originalText ?? reply?.text,
+        );
+    ref.invalidate(storageProvider);
+    _scrollToLatest();
+  }
+
+  Future<void> _pickPhotoAttachment() async {
+    try {
+      final picked = await _picker.pickMultiImage(
+        maxWidth: 1280,
+        maxHeight: 1280,
+        imageQuality: 84,
+        limit: 5,
+      );
+      if (picked.isEmpty || !mounted) {
+        return;
+      }
+      final trimmed = picked.take(5).toList();
+      if (picked.length > 5) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('You can share up to 5 images at a time.'),
+          ),
+        );
+      }
+      final items = <PendingPhotoItem>[];
+      for (final photo in trimmed) {
+        final bytes = await photo.readAsBytes();
+        final lower = photo.name.toLowerCase();
+        final mime = lower.endsWith('.png') ? 'image/png' : 'image/jpeg';
+        items.add(
+          PendingPhotoItem(
+            bytes: bytes,
+            fileName: photo.name.isEmpty ? 'photo.jpg' : photo.name,
+            mimeType: mime,
+          ),
+        );
+      }
+      await _confirmAndSendPhotos(items);
+    } on PlatformException {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text(AppStrings.photoError)),
+        );
+      }
+    }
+  }
+
+  Future<void> _openCameraAttachment() async {
+    if (kIsWeb ||
+        (defaultTargetPlatform != TargetPlatform.android &&
+            defaultTargetPlatform != TargetPlatform.iOS)) {
+      final capturedDataUri = await Navigator.of(context).push<String>(
+        MaterialPageRoute<String>(
+          builder: (_) => const CameraCaptureScreen(),
+        ),
+      );
+      if (capturedDataUri == null || !mounted) {
+        return;
+      }
+      final comma = capturedDataUri.indexOf(',');
+      if (comma == -1) {
+        return;
+      }
+      final bytes = base64Decode(capturedDataUri.substring(comma + 1));
+      await _confirmAndSendPhotos([
+        PendingPhotoItem(
+          bytes: bytes,
+          fileName: 'camera_${DateTime.now().millisecondsSinceEpoch}.jpg',
+          mimeType: 'image/jpeg',
+        ),
+      ]);
+      return;
+    }
+
+    try {
+      final photo = await _picker.pickImage(
+        source: ImageSource.camera,
+        maxWidth: 1280,
+        maxHeight: 1280,
+        imageQuality: 84,
+      );
+      if (photo == null || !mounted) {
+        return;
+      }
+      final bytes = await photo.readAsBytes();
+      await _confirmAndSendPhotos([
+        PendingPhotoItem(
+          bytes: bytes,
+          fileName: photo.name.isEmpty ? 'camera.jpg' : photo.name,
+          mimeType: 'image/jpeg',
+        ),
+      ]);
+    } on PlatformException {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text(AppStrings.cameraUnavailable)),
+        );
+      }
+    }
+  }
+
+  Future<void> _shareContactAttachment() async {
+    var contacts = ref.read(contactsProvider);
+    if (contacts.isEmpty) {
+      await ref.read(contactsProvider.notifier).refresh();
+      contacts = ref.read(contactsProvider);
+    }
+    if (!mounted) {
+      return;
+    }
+
+    final selected = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 10),
+              child: Text(
+                'Share contact',
+                style: Theme.of(sheetContext).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+              ),
+            ),
+            if (contacts.isEmpty)
+              const Padding(
+                padding: EdgeInsets.all(24),
+                child: EmptyState(
+                  message: AppStrings.noContacts,
+                  icon: Icons.people_outline,
+                ),
+              )
+            else
+              Flexible(
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: contacts.length,
+                  itemBuilder: (context, index) {
+                    final contact = contacts[index];
+                    return ListTile(
+                      leading: AppAvatar(
+                        name: contact.name,
+                        photoPath: contact.photoPath,
+                        radius: 20,
+                      ),
+                      title: Text(contact.name),
+                      onTap: () => Navigator.pop(
+                        sheetContext,
+                        '📇 Contact: ${contact.name}',
+                      ),
+                    );
+                  },
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+
+    if (selected != null && selected.isNotEmpty) {
+      _sendMessage(selected);
+    }
   }
 
   Future<void> _unblockContact() async {
@@ -267,25 +517,39 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                     icon: Icons.chat_bubble_outline,
                   )
                 : ListView.builder(
+                    reverse: true,
+                    controller: _scrollController,
                     padding: const EdgeInsets.symmetric(
                       horizontal: 12,
                       vertical: 10,
                     ),
                     itemCount: headerCount + messages.length + (isTyping ? 1 : 0),
                     itemBuilder: (context, index) {
-                      if (showLoadEarlier && index == 0) {
+                      var cursor = index;
+                      if (isTyping) {
+                        if (cursor == 0) {
+                          return const TypingIndicator();
+                        }
+                        cursor -= 1;
+                      }
+                      if (showLoadEarlier && cursor == messages.length) {
                         return TextButton(
                           onPressed: notifier.loadOlder,
                           child: const Text(AppStrings.loadEarlier),
                         );
                       }
-                      final i = index - headerCount;
-                      if (isTyping && i == messages.length) {
-                        return const TypingIndicator();
-                      }
+                      final i = messages.length - 1 - cursor;
                       final message = messages[i];
                       final previous = i > 0 ? messages[i - 1] : null;
+                      final msgDate = message.createdAt?.toLocal();
+                      final prevDate = previous?.createdAt?.toLocal();
+                      final showDatePill = msgDate != null &&
+                          (prevDate == null ||
+                              msgDate.year != prevDate.year ||
+                              msgDate.month != prevDate.month ||
+                              msgDate.day != prevDate.day);
                       final sameSenderAsPrevious = previous != null &&
+                          !showDatePill &&
                           !previous.isOutgoing &&
                           !message.isOutgoing &&
                           ((message.senderId != null &&
@@ -295,7 +559,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                                   message.senderName == previous.senderName);
                       final showSenderHeader =
                           isGroup && !message.isOutgoing && !sameSenderAsPrevious;
-                      return MessageBubble(
+                      final bubble = MessageBubble(
                         key: ValueKey(message.id),
                         message: message,
                         isGroup: isGroup,
@@ -322,6 +586,42 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                                 await notifier.reload();
                               },
                         onRetrySend: () => notifier.retrySend(message.id),
+                        onOpenPhoto: message.attachmentUrl == null
+                            ? null
+                            : () => Navigator.of(context).push(
+                                  MaterialPageRoute<void>(
+                                    builder: (_) => PhotoViewerScreen(
+                                      imageUrl: message.attachmentUrl!,
+                                      fileName: message.attachmentFileName ??
+                                          'photo.jpg',
+                                      senderName: message.isOutgoing
+                                          ? AppStrings.you
+                                          : (message.senderName ?? chatName),
+                                      sentAt: message.createdAt,
+                                      chatId: widget.chatId,
+                                      messageId: message.id,
+                                      attachmentId: message.attachmentId,
+                                      onQuickReply: (!_isActiveMember ||
+                                              _blockStatus.isBlocked)
+                                          ? null
+                                          : (text) {
+                                              _replyTo = message;
+                                              _sendMessage(text);
+                                            },
+                                    ),
+                                  ),
+                                ),
+                      );
+                      if (!showDatePill) {
+                        return bubble;
+                      }
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _DateSeparatorPill(label: _formatDateHeader(msgDate)),
+                          bubble,
+                        ],
                       );
                     },
                   ),
@@ -421,6 +721,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               onSend: _sendMessage,
               isRecording: ref.watch(voiceSnippetProvider).status ==
                   VoiceSnippetStatus.recording,
+              onPickPhoto: _pickPhotoAttachment,
+              onOpenCamera: _openCameraAttachment,
+              onShareContact: _shareContactAttachment,
               onVoiceTap: () {
                 final voice = ref.read(voiceSnippetProvider);
                 final voiceNotifier = ref.read(voiceSnippetProvider.notifier);
@@ -487,4 +790,75 @@ String _buildGroupHeaderSubtitle({
     return '${names.take(maxListed).join(', ')}, ...';
   }
   return names.join(', ');
+}
+
+String _formatDateHeader(DateTime localDate) {
+  final now = DateTime.now();
+  final today = DateTime(now.year, now.month, now.day);
+  final target = DateTime(localDate.year, localDate.month, localDate.day);
+  final diff = today.difference(target).inDays;
+  if (diff == 0) {
+    return 'Today';
+  }
+  if (diff == 1) {
+    return 'Yesterday';
+  }
+  if (diff > 1 && diff < 7) {
+    const weekdays = [
+      'Monday',
+      'Tuesday',
+      'Wednesday',
+      'Thursday',
+      'Friday',
+      'Saturday',
+      'Sunday',
+    ];
+    return weekdays[target.weekday - 1];
+  }
+  const months = [
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
+  ];
+  final day = target.day.toString().padLeft(2, '0');
+  return '$day ${months[target.month - 1]} ${target.year}';
+}
+
+class _DateSeparatorPill extends StatelessWidget {
+  const _DateSeparatorPill({required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: Center(
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+          decoration: BoxDecoration(
+            color: AppColors.mainSurface.withValues(alpha: 0.92),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: AppColors.border),
+          ),
+          child: Text(
+            label,
+            style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                  color: AppColors.textSecondary,
+                  fontWeight: FontWeight.w600,
+                ),
+          ),
+        ),
+      ),
+    );
+  }
 }

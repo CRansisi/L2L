@@ -16,6 +16,8 @@ abstract final class LocalPreferences {
   static const _savedContactsKey = 'l2l_saved_contacts_v1';
   static const _blockedUsersKey = 'l2l_blocked_users_v1';
   static const _clearedItemIdsKey = 'l2l_cleared_item_ids_v1';
+  static const _hiddenMessageIdsKey = 'l2l_hidden_message_ids_v1';
+  static const _starredIdsKey = 'l2l_starred_ids_v1';
   static const _chatLanguagesKey = 'l2l_chat_languages_v1';
 
   static Future<SharedPreferences?> _prefs() async {
@@ -254,5 +256,49 @@ abstract final class LocalPreferences {
       current[chatId] = languageCode.trim();
     }
     await prefs?.setString('${_chatLanguagesKey}_$userId', jsonEncode(current));
+  }
+
+  static Future<Map<String, Set<String>>> loadHiddenMessageIds() async {
+    final prefs = await _prefs();
+    final raw = prefs?.getString(_hiddenMessageIdsKey);
+    if (raw == null || raw.isEmpty) {
+      return {};
+    }
+    try {
+      final map = jsonDecode(raw) as Map<String, dynamic>;
+      return map.map(
+        (chatId, list) => MapEntry(chatId, (list as List).cast<String>().toSet()),
+      );
+    } catch (_) {
+      return {};
+    }
+  }
+
+  static Future<void> saveHiddenMessageIds(
+    Map<String, Set<String>> hiddenIds,
+  ) async {
+    final prefs = await _prefs();
+    final encoded = hiddenIds.map(
+      (chatId, set) => MapEntry(chatId, set.toList()),
+    );
+    await prefs?.setString(_hiddenMessageIdsKey, jsonEncode(encoded));
+  }
+
+  static Future<Set<String>> loadStarredIds() async {
+    final prefs = await _prefs();
+    final raw = prefs?.getString(_starredIdsKey);
+    if (raw == null || raw.isEmpty) {
+      return {};
+    }
+    try {
+      return (jsonDecode(raw) as List).cast<String>().toSet();
+    } catch (_) {
+      return {};
+    }
+  }
+
+  static Future<void> saveStarredIds(Set<String> ids) async {
+    final prefs = await _prefs();
+    await prefs?.setString(_starredIdsKey, jsonEncode(ids.toList()));
   }
 }

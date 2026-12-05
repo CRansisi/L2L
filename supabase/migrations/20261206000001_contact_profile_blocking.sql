@@ -402,6 +402,27 @@ language sql stable security definer set search_path = public as $$
   limit least(greatest(p_limit, 1), 100);
 $$;
 
+create or replace function public.lookup_avatars_by_phone(p_phones text[])
+returns table (
+  user_id uuid,
+  phone text,
+  avatar_url text
+)
+language sql stable security definer set search_path = public as $$
+  select p.id, p.phone, p.avatar_url
+  from profiles p
+  where auth.uid() is not null
+    and p.avatar_url is not null
+    and p.phone is not null
+    and exists (
+      select 1
+      from unnest(coalesce(p_phones, '{}')) as req
+      where right(regexp_replace(req, '\D', '', 'g'), 9) <> ''
+        and right(regexp_replace(p.phone, '\D', '', 'g'), 9) =
+            right(regexp_replace(req, '\D', '', 'g'), 9)
+    );
+$$;
+
 revoke execute on function
   public.is_direct_conversation_blocked(uuid, uuid),
   public.get_direct_contact_info(uuid),
@@ -409,7 +430,8 @@ revoke execute on function
   public.block_user(uuid),
   public.unblock_user(uuid),
   public.groups_in_common(uuid),
-  public.set_conversation_language(uuid, text)
+  public.set_conversation_language(uuid, text),
+  public.lookup_avatars_by_phone(text[])
   from public, anon;
 
 grant execute on function
@@ -419,5 +441,6 @@ grant execute on function
   public.block_user(uuid),
   public.unblock_user(uuid),
   public.groups_in_common(uuid),
-  public.set_conversation_language(uuid, text)
+  public.set_conversation_language(uuid, text),
+  public.lookup_avatars_by_phone(text[])
   to authenticated;

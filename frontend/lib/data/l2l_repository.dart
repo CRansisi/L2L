@@ -557,37 +557,265 @@ class L2LRepository {
         msg.contains('could not find the table');
   }
 
+  static String _phoneSuffix(String? raw) {
+    if (raw == null || raw.isEmpty) {
+      return '';
+    }
+    final digits = raw.replaceAll(RegExp(r'\D'), '');
+    if (digits.isEmpty) {
+      return '';
+    }
+    return digits.length > 9 ? digits.substring(digits.length - 9) : digits;
+  }
+
+  Future<Map<String, String>> _avatarsByPhoneMap(List<String> phones) async {
+    final cleaned = phones
+        .map((p) => p.trim())
+        .where((p) => _phoneSuffix(p).isNotEmpty)
+        .toSet()
+        .toList();
+    if (cleaned.isEmpty) {
+      return const {};
+    }
+    final result = <String, String>{};
+    try {
+      final rows = await _client.rpc(
+        'lookup_avatars_by_phone',
+        params: {'p_phones': cleaned},
+      ) as List;
+      for (final dynamic r in rows) {
+        final row = r as Map<String, dynamic>;
+        final suffix = _phoneSuffix(row['phone'] as String?);
+        final avatar = (row['avatar_url'] as String?)?.trim() ?? '';
+        if (suffix.isNotEmpty && avatar.isNotEmpty) {
+          result[suffix] = avatar;
+        }
+      }
+      if (result.isNotEmpty) {
+        return result;
+      }
+    } catch (_) {}
+
+    // Fallback across profiles visible via RLS (conversation peers + self).
+    try {
+      final rows = await _client
+          .from('profiles')
+          .select('phone, avatar_url')
+          .not('avatar_url', 'is', null) as List;
+      for (final dynamic r in rows) {
+        final row = r as Map<String, dynamic>;
+        final suffix = _phoneSuffix(row['phone'] as String?);
+        final avatar = (row['avatar_url'] as String?)?.trim() ?? '';
+        if (suffix.isNotEmpty && avatar.isNotEmpty) {
+          result[suffix] = avatar;
+        }
+      }
+    } catch (_) {}
+    return result;
+  }
+
+  Future<Map<String, String>> _chatLanguagesMap() async {
+    final uid = userId;
+    if (uid == null) {
+      return const {};
+    }
+    final result = <String, String>{};
+    try {
+      final local = await LocalPreferences.loadChatLanguages(uid);
+      local.forEach((k, v) {
+        if (v.trim().isNotEmpty) {
+          result[k] = v.trim();
+        }
+      });
+    } catch (_) {}
+    try {
+      final me = await _myProfile();
+      final privacy =
+          (me['privacy_settings'] as Map?)?.cast<String, dynamic>() ??
+              const <String, dynamic>{};
+      final chatLangs =
+          (privacy['chat_languages'] as Map?)?.cast<String, dynamic>() ??
+              const <String, dynamic>{};
+      chatLangs.forEach((k, v) {
+        final val = (v as String?)?.trim() ?? '';
+        if (val.isNotEmpty) {
+          result[k] = val;
+        }
+      });
+    } catch (_) {}
+    try {
+      final rows = await _client
+          .from('conversation_members')
+          .select('conversation_id, preferred_language')
+          .eq('user_id', uid)
+          .isFilter('left_at', null) as List;
+      for (final dynamic r in rows) {
+        final row = r as Map<String, dynamic>;
+        final lang = (row['preferred_language'] as String?)?.trim() ?? '';
+        if (lang.isNotEmpty) {
+          result[row['conversation_id'] as String] = lang;
+        }
+      }
+    } catch (_) {}
+    return result;
+  }
+
   Future<List<Chat>> listConversations() async {
     final rows = await _client.rpc('list_conversations') as List;
     final overrides = await _savedContactsMap();
-    return rows.map((dynamic r) {
+    final chatLangs = await _chatLanguagesMap();
+    final me = await _myProfile();
+    final globalLang = (me['preferred_language'] as String?) ?? 'en';
+    final style = (me['preferred_translation_style'] as String?) ?? 'natural';
+
+    // Load peer phones + avatars directly from profiles (RLS allows shared conversations).
+    final otherIds = <String>{
+      for (final dynamic r in rows)
+        if ((r as Map<String, dynamic>)['conversation_type'] == 'direct' &&
+            r['other_user_id'] != null)
+          r['other_user_id'] as String,
+    };
+    final peerProfiles = <String, ({String? phone, String? avatarUrl})>{};
+    if (otherIds.isNotEmpty) {
+      try {
+        final profRows = await _client
+            .from('profiles')
+            .select('id, phone, avatar_url')
+            .inFilter('id', otherIds.toList()) as List;
+        for (final dynamic r in profRows) {
+          final row = r as Map<String, dynamic>;
+          peerProfiles[row['id'] as String] = (
+            phone: row['phone'] as String?,
+            avatarUrl: row['avatar_url'] as String?,
+          );
+        }
+      } catch (_) {}
+    }
+
+    // Collect phones (profile phones + custom saved phones) to trace profile photos.
+    final lookupPhones = <String>[];
+    for (final id in otherIds) {
+      final pp = peerProfiles[id];
+      if (pp?.phone != null && pp!.phone!.trim().isNotEmpty) {
+        lookupPhones.add(pp.phone!);
+      }
+      final ov = overrides[id];
+      if (ov != null && ov.phone.trim().isNotEmpty) {
+        lookupPhones.add(ov.phone);
+      }
+    }
+    final avatarsByPhone = await _avatarsByPhoneMap(lookupPhones);
+
+    final chats = <Chat>[];
+    for (final dynamic r in rows) {
       final row = r as Map<String, dynamic>;
+      final convId = row['id'] as String;
       final isGroup = row['conversation_type'] == 'group';
       final otherUserId = row['other_user_id'] as String?;
-      final override = !isGroup && otherUserId != null
-          ? overrides[otherUserId]
-          : null;
+      final override =
+          !isGroup && otherUserId != null ? overrides[otherUserId] : null;
+      final peer = otherUserId != null ? peerProfiles[otherUserId] : null;
+
       final serverName = (row['name'] as String?) ?? '';
-      final resolvedName =
-          (override != null && override.name.isNotEmpty)
-              ? override.name
-              : serverName;
-      return Chat(
-        id: row['id'] as String,
-        name: resolvedName,
-        photoPath: row['avatar_url'] as String?,
-        lastMessage: row['last_message_text'] as String?,
-        unreadCount: (row['unread_count'] as num?)?.toInt() ?? 0,
-        isFavourite: row['is_favourite'] as bool? ?? false,
-        isGroup: isGroup,
+      final resolvedName = (override != null && override.name.isNotEmpty)
+          ? override.name
+          : serverName;
+
+      final resolvedPhone = (override != null && override.phone.isNotEmpty)
+          ? override.phone
+          : peer?.phone;
+
+      var resolvedAvatar = (row['avatar_url'] as String?)?.trim();
+      if ((resolvedAvatar == null || resolvedAvatar.isEmpty) && !isGroup) {
+        resolvedAvatar = peer?.avatarUrl?.trim();
+      }
+      if ((resolvedAvatar == null || resolvedAvatar.isEmpty) && !isGroup) {
+        final phoneSuffix = _phoneSuffix(resolvedPhone);
+        if (phoneSuffix.isNotEmpty) {
+          resolvedAvatar = avatarsByPhone[phoneSuffix];
+        }
+      }
+      if (resolvedAvatar != null && resolvedAvatar.isEmpty) {
+        resolvedAvatar = null;
+      }
+
+      var lastMsg = row['last_message_text'] as String?;
+      var lastMsgAt =
+          DateTime.tryParse(row['last_message_at'] as String? ?? '');
+
+      // Track the actual latest non-deleted message and resolve its translation
+      // in this chat's effective language (including per-chat language overrides).
+      final effectiveLang = chatLangs[convId] ?? globalLang;
+      if (effectiveLang != globalLang || (lastMsg == null || lastMsg.isEmpty)) {
+        try {
+          final latestRows = await _client
+              .from('messages')
+              .select(
+                'sender_id, original_text, created_at, deleted_at, revision, '
+                'message_translations(target_language, translation_style, message_revision, translated_text, translation_status)',
+              )
+              .eq('conversation_id', convId)
+              .isFilter('deleted_at', null)
+              .order('conversation_sequence', ascending: false)
+              .limit(1) as List;
+          if (latestRows.isNotEmpty) {
+            final msgRow = latestRows.first as Map<String, dynamic>;
+            final mine = msgRow['sender_id'] == userId;
+            final original = (msgRow['original_text'] as String?) ?? '';
+            final rev = (msgRow['revision'] as num?)?.toInt() ?? 1;
+            lastMsgAt =
+                DateTime.tryParse(msgRow['created_at'] as String? ?? '') ??
+                    lastMsgAt;
+            if (mine) {
+              lastMsg = original;
+            } else {
+              final trs = (msgRow['message_translations'] as List?)
+                      ?.cast<Map<String, dynamic>>() ??
+                  const [];
+              String? translated;
+              for (final t in trs) {
+                if (t['target_language'] == effectiveLang &&
+                    t['translation_style'] == style &&
+                    (t['message_revision'] as num?)?.toInt() == rev &&
+                    t['translation_status'] == 'completed') {
+                  translated = t['translated_text'] as String?;
+                }
+              }
+              lastMsg = (translated != null && translated.isNotEmpty)
+                  ? translated
+                  : original;
+            }
+          }
+        } catch (_) {}
+      }
+
+      chats.add(
+        Chat(
+          id: convId,
+          name: resolvedName,
+          photoPath: resolvedAvatar,
+          lastMessage: lastMsg,
+          lastMessageAt: lastMsgAt,
+          otherUserId: otherUserId,
+          otherUserPhone: resolvedPhone,
+          unreadCount: (row['unread_count'] as num?)?.toInt() ?? 0,
+          isFavourite: row['is_favourite'] as bool? ?? false,
+          isGroup: isGroup,
+        ),
       );
-    }).toList();
+    }
+    return chats;
   }
 
   Future<List<Contact>> searchUsers([String query = '']) async {
     final rows = await _client
         .rpc('search_users', params: {'p_query': query, 'p_limit': 100}) as List;
     final overrides = await _savedContactsMap();
+    final phones = <String>[
+      for (final ov in overrides.values)
+        if (ov.phone.trim().isNotEmpty) ov.phone.trim(),
+    ];
+    final avatarsByPhone = await _avatarsByPhoneMap(phones);
     return rows.map((dynamic r) {
       final row = r as Map<String, dynamic>;
       final id = row['id'] as String;
@@ -595,10 +823,16 @@ class L2LRepository {
       final name = (override != null && override.name.isNotEmpty)
           ? override.name
           : ((row['display_name'] as String?) ?? '');
+      var avatar = (row['avatar_url'] as String?)?.trim();
+      if ((avatar == null || avatar.isEmpty) &&
+          override != null &&
+          override.phone.isNotEmpty) {
+        avatar = avatarsByPhone[_phoneSuffix(override.phone)];
+      }
       return Contact(
         id: id,
         name: name,
-        photoPath: row['avatar_url'] as String?,
+        photoPath: (avatar != null && avatar.isNotEmpty) ? avatar : null,
       );
     }).toList();
   }
@@ -1208,6 +1442,7 @@ class L2LRepository {
           'sender:profiles(display_name, phone, avatar_url), '
           'message_translations(id, message_revision, target_language, translation_style, '
           'translated_text, translation_status, ambiguity_detected), '
+          'message_attachments(id, storage_path, file_name, mime_type, file_size), '
           'message_receipts(user_id, delivered_at, read_at)',
         ).eq('conversation_id', conversationId);
     if (beforeSequence != null) {
@@ -1237,7 +1472,8 @@ class L2LRepository {
       }
     }
 
-    final result = rows.map((dynamic r) {
+    final result = <Message>[];
+    for (final dynamic r in rows) {
       final row = r as Map<String, dynamic>;
       final mine = row['sender_id'] == userId;
       final deleted = row['deleted_at'] != null;
@@ -1262,40 +1498,64 @@ class L2LRepository {
           ? null
           : (byId[replyId]?['original_text'] as String?);
 
-      return Message(
-        id: row['id'] as String,
-        text: deleted
-            ? ''
-            : mine
-                ? original
-                : (completed ? translated! : original),
-        isOutgoing: mine,
-        originalText: original,
-        sourceLanguage: AppLanguages.byCode(row['detected_language'] as String?)
-                ?.name ??
-            (row['detected_language'] as String?) ??
-            '',
-        senderId: row['sender_id'] as String?,
-        senderName: (row['sender'] as Map?)?['display_name'] as String?,
-        senderPhone: (row['sender'] as Map?)?['phone'] as String?,
-        senderPhotoPath: (row['sender'] as Map?)?['avatar_url'] as String?,
-        isUncertain: !mine && completed && (tr?['ambiguity_detected'] == true),
-        hasFailed: !mine && status == 'failed',
-        isPending: !mine && !completed && status != 'failed',
-        sequence: (row['conversation_sequence'] as num).toInt(),
-        translationId: tr?['id'] as String?,
-        status: mine
-            ? _receiptStatus(
-                (row['message_receipts'] as List?)?.cast<Map<String, dynamic>>() ??
-                    const [])
-            : DeliveryStatus.sent,
-        replyToId: replyId,
-        replyPreview: replyOriginal,
-        createdAt: DateTime.tryParse(row['created_at'] as String? ?? ''),
-        isDeleted: deleted,
-        clientMessageId: row['client_message_id'] as String?,
+      String? attId;
+      String? attUrl;
+      String? attMime;
+      String? attName;
+      final attachments = (row['message_attachments'] as List?)
+              ?.cast<Map<String, dynamic>>() ??
+          const [];
+      if (attachments.isNotEmpty && !deleted) {
+        final att = attachments.first;
+        attId = att['id'] as String?;
+        attMime = (att['mime_type'] as String?)?.toLowerCase();
+        attName = att['file_name'] as String?;
+        final path = att['storage_path'] as String?;
+        if (path != null && path.isNotEmpty) {
+          attUrl = await _resolveAttachmentUrl(path);
+        }
+      }
+
+      result.add(
+        Message(
+          id: row['id'] as String,
+          text: deleted
+              ? ''
+              : mine
+                  ? original
+                  : (completed ? translated! : original),
+          isOutgoing: mine,
+          originalText: original,
+          sourceLanguage: AppLanguages.byCode(row['detected_language'] as String?)
+                  ?.name ??
+              (row['detected_language'] as String?) ??
+              '',
+          senderId: row['sender_id'] as String?,
+          senderName: (row['sender'] as Map?)?['display_name'] as String?,
+          senderPhone: (row['sender'] as Map?)?['phone'] as String?,
+          senderPhotoPath: (row['sender'] as Map?)?['avatar_url'] as String?,
+          isUncertain: !mine && completed && (tr?['ambiguity_detected'] == true),
+          hasFailed: !mine && status == 'failed',
+          isPending: !mine && !completed && status != 'failed',
+          sequence: (row['conversation_sequence'] as num).toInt(),
+          translationId: tr?['id'] as String?,
+          status: mine
+              ? _receiptStatus(
+                  (row['message_receipts'] as List?)?.cast<Map<String, dynamic>>() ??
+                      const [])
+              : DeliveryStatus.sent,
+          replyToId: replyId,
+          replyPreview: replyOriginal,
+          createdAt: DateTime.tryParse(row['created_at'] as String? ?? ''),
+          isDeleted: deleted,
+          clientMessageId: row['client_message_id'] as String?,
+          attachmentId: attId,
+          attachmentUrl: attUrl,
+          attachmentMimeType: attMime,
+          attachmentFileName: attName,
+        ),
       );
-    }).toList();
+    }
     return result.reversed.toList();
   }
 
@@ -1328,6 +1588,59 @@ class L2LRepository {
       'client_message_id': clientMessageId,
       'text': text,
       if (replyToId != null) 'reply_to_message_id': replyToId,
+    });
+  }
+
+  /// Sends a photo attachment message: saves the message, uploads image bytes
+  /// to the `attachments` storage bucket (falling back to data URI if needed),
+  /// and inserts the `message_attachments` row.
+  Future<void> sendImageAttachment({
+    required String conversationId,
+    required String clientMessageId,
+    required Uint8List bytes,
+    required String fileName,
+    required String mimeType,
+    String caption = '',
+    String? replyToId,
+  }) async {
+    final blockStatus = await getDirectBlockStatus(conversationId);
+    if (blockStatus.isBlocked) {
+      throw Exception('conversation_blocked');
+    }
+    final cleanCaption = caption.trim();
+    final res = await _client.functions.invoke('send-message', body: {
+      'conversation_id': conversationId,
+      'client_message_id': clientMessageId,
+      'text': cleanCaption.isNotEmpty ? cleanCaption : '📷 Photo',
+      if (replyToId != null) 'reply_to_message_id': replyToId,
+    });
+    final data = res.data as Map<String, dynamic>?;
+    final msg = data?['message'] as Map<String, dynamic>?;
+    final messageId = msg?['id'] as String?;
+    if (messageId == null || messageId.isEmpty) {
+      return;
+    }
+
+    final safeName = fileName.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
+    final storagePath =
+        '$conversationId/$messageId/${safeName.isEmpty ? 'photo.jpg' : safeName}';
+    var storedPath = storagePath;
+    try {
+      await _client.storage.from('attachments').uploadBinary(
+            storagePath,
+            bytes,
+            fileOptions: FileOptions(contentType: mimeType, upsert: true),
+          );
+    } catch (_) {
+      storedPath = 'data:$mimeType;base64,${base64Encode(bytes)}';
+    }
+
+    await _client.from('message_attachments').insert({
+      'message_id': messageId,
+      'storage_path': storedPath,
+      'file_name': fileName.isEmpty ? 'photo.jpg' : fileName,
+      'mime_type': mimeType,
+      'file_size': bytes.length,
     });
   }
 
@@ -1454,6 +1767,7 @@ class L2LRepository {
       'messages',
       'message_translations',
       'conversation_members',
+      'profiles',
     ]) {
       channel.onPostgresChanges(
         event: PostgresChangeEvent.all,

@@ -13,6 +13,7 @@ import '../../providers/chats_provider.dart';
 import '../../shared/widgets/app_avatar.dart';
 import '../../shared/widgets/empty_state.dart';
 import '../../shared/widgets/highlight_tab_bar.dart';
+import 'photo_viewer_screen.dart';
 
 enum _MediaTab { photos, links, voice }
 
@@ -103,73 +104,29 @@ class _ChatMediaScreenState extends ConsumerState<ChatMediaScreen> {
     );
   }
 
-  void _previewPhoto(ChatStorageItem item) {
-    final provider = AppAvatar.imageProviderFor(item.resolvedUrl);
-    if (provider == null) {
+  Future<void> _previewPhoto(ChatStorageItem item) async {
+    final url = item.resolvedUrl;
+    if (url == null || url.isEmpty) {
       return;
     }
-    showDialog<void>(
-      context: context,
-      builder: (dialogContext) => Dialog(
-        backgroundColor: Colors.black,
-        insetPadding: const EdgeInsets.all(16),
-        child: Stack(
-          children: [
-            InteractiveViewer(
-              child: Center(
-                child: Image(
-                  image: provider,
-                  fit: BoxFit.contain,
-                  errorBuilder: (_, _, _) => const Icon(
-                    Icons.broken_image_outlined,
-                    color: Colors.white70,
-                    size: 48,
-                  ),
-                ),
-              ),
-            ),
-            Positioned(
-              top: 8,
-              right: 8,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (item.resolvedUrl != null)
-                    IconButton(
-                      tooltip: AppStrings.download,
-                      onPressed: () async {
-                        final ok = await downloadMediaFile(
-                          url: item.resolvedUrl!,
-                          fileName: item.title,
-                        );
-                        _showSnack(
-                          ok
-                              ? AppStrings.downloadStarted
-                              : AppStrings.downloadUnavailable,
-                        );
-                      },
-                      icon: const Icon(Icons.download_outlined,
-                          color: Colors.white),
-                      style: IconButton.styleFrom(
-                        backgroundColor: Colors.black54,
-                      ),
-                    ),
-                  const SizedBox(width: 6),
-                  IconButton(
-                    tooltip: AppStrings.cancel,
-                    onPressed: () => Navigator.pop(dialogContext),
-                    icon: const Icon(Icons.close, color: Colors.white),
-                    style: IconButton.styleFrom(
-                      backgroundColor: Colors.black54,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
+    final chats = ref.read(chatsProvider);
+    final chatName =
+        chats.where((c) => c.id == widget.chatId).firstOrNull?.name ?? '';
+    final changed = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(
+        builder: (_) => PhotoViewerScreen(
+          imageUrl: url,
+          fileName: item.title,
+          senderName: chatName,
+          sentAt: item.createdAt,
+          chatId: widget.chatId,
+          attachmentId: item.id,
         ),
       ),
     );
+    if (changed == true) {
+      await _load();
+    }
   }
 
   String _formatDate(DateTime? dt) {

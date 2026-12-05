@@ -22,6 +22,10 @@ class Message {
     this.createdAt,
     this.isDeleted = false,
     this.clientMessageId,
+    this.attachmentId,
+    this.attachmentUrl,
+    this.attachmentMimeType,
+    this.attachmentFileName,
   });
 
   final String id;
@@ -46,6 +50,10 @@ class Message {
   final DateTime? createdAt;
   final bool isDeleted;
   final String? clientMessageId;
+  final String? attachmentId;
+  final String? attachmentUrl;
+  final String? attachmentMimeType;
+  final String? attachmentFileName;
 
   Message copyWith({DeliveryStatus? status}) => Message(
         id: id,
@@ -68,5 +76,9 @@ class Message {
         createdAt: createdAt,
         isDeleted: isDeleted,
         clientMessageId: clientMessageId,
+        attachmentId: attachmentId,
+        attachmentUrl: attachmentUrl,
+        attachmentMimeType: attachmentMimeType,
+        attachmentFileName: attachmentFileName,
       );
 }

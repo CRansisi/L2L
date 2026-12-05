@@ -10,6 +10,7 @@ import '../../providers/storage_provider.dart';
 import '../../shared/widgets/app_avatar.dart';
 import '../../shared/widgets/empty_state.dart';
 import '../../shared/widgets/highlight_tab_bar.dart';
+import '../chat/photo_viewer_screen.dart';
 import 'storage_screen.dart';
 
 enum _StorageMediaFilter { photos, voice }
@@ -146,42 +147,20 @@ class _ChatStorageDetailScreenState
     }
   }
 
-  void _previewPhoto(ChatStorageItem item) {
-    final provider = AppAvatar.imageProviderFor(item.resolvedUrl);
-    if (provider == null) {
+  void _previewPhoto(ChatStorageItem item, String chatName) {
+    final url = item.resolvedUrl;
+    if (url == null || url.isEmpty) {
       return;
     }
-    showDialog<void>(
-      context: context,
-      builder: (dialogContext) => Dialog(
-        backgroundColor: Colors.black,
-        insetPadding: const EdgeInsets.all(16),
-        child: Stack(
-          children: [
-            InteractiveViewer(
-              child: Center(
-                child: Image(
-                  image: provider,
-                  fit: BoxFit.contain,
-                  errorBuilder: (_, _, _) => const Icon(
-                    Icons.broken_image_outlined,
-                    color: Colors.white70,
-                    size: 48,
-                  ),
-                ),
-              ),
-            ),
-            Positioned(
-              top: 8,
-              right: 8,
-              child: IconButton(
-                tooltip: AppStrings.cancel,
-                onPressed: () => Navigator.pop(dialogContext),
-                icon: const Icon(Icons.close, color: Colors.white),
-                style: IconButton.styleFrom(backgroundColor: Colors.black54),
-              ),
-            ),
-          ],
+    Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => PhotoViewerScreen(
+          imageUrl: url,
+          fileName: item.title,
+          senderName: chatName,
+          sentAt: item.createdAt,
+          chatId: widget.chatId,
+          attachmentId: item.id,
         ),
       ),
     );
@@ -528,7 +507,7 @@ class _ChatStorageDetailScreenState
                           leading: isPhoto
                               ? GestureDetector(
                                   onTap: provider != null
-                                      ? () => _previewPhoto(item)
+                                      ? () => _previewPhoto(item, info.chatName)
                                       : null,
                                   child: Container(
                                     width: 48,

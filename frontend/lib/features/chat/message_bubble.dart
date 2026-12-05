@@ -5,6 +5,7 @@ import '../../core/theme/app_colors.dart';
 import '../../core/utils/phone_countries.dart';
 import '../../models/message.dart';
 import '../../shared/widgets/app_avatar.dart';
+import 'photo_viewer_screen.dart';
 import 'translated_text.dart';
 
 class MessageBubble extends StatefulWidget {
@@ -22,6 +23,7 @@ class MessageBubble extends StatefulWidget {
     this.onReport,
     this.onRetryTranslation,
     this.onRetrySend,
+    this.onOpenPhoto,
     super.key,
   });
 
@@ -38,6 +40,7 @@ class MessageBubble extends StatefulWidget {
   final VoidCallback? onReport;
   final VoidCallback? onRetryTranslation;
   final VoidCallback? onRetrySend;
+  final VoidCallback? onOpenPhoto;
 
   @override
   State<MessageBubble> createState() => _MessageBubbleState();
@@ -220,23 +223,50 @@ class _MessageBubbleState extends State<MessageBubble> {
                   ),
                 if (message.isDeleted)
                   Text(AppStrings.messageDeleted, style: labelStyle)
-                else if (isOutgoing)
-                  SelectableText(message.text, style: bodyStyle)
-                else
-                  TranslatedText(
-                    translatedText: message.text,
-                    originalText: message.originalText ?? '',
-                    sourceLanguage: message.sourceLanguage ?? '',
-                    isUncertain: message.isUncertain,
-                    hasFailed: message.hasFailed,
-                    isPending: message.isPending,
-                    fontSize: widget.fontSize,
-                    showTranslationLabel: widget.showTranslationLabels,
-                    onRetry: widget.onRetryTranslation,
-                    showOriginal: _showOriginal,
-                    onToggleOriginal: () =>
-                        setState(() => _showOriginal = !_showOriginal),
-                  ),
+                else ...[
+                  if (message.attachmentUrl != null &&
+                      (message.attachmentMimeType ?? '').startsWith('image/'))
+                    _MessageImageAttachment(
+                      url: message.attachmentUrl!,
+                      title: message.attachmentFileName ?? '',
+                      onTap: widget.onOpenPhoto ??
+                          () => Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => PhotoViewerScreen(
+                                    imageUrl: message.attachmentUrl!,
+                                    fileName:
+                                        message.attachmentFileName ?? 'photo.jpg',
+                                    senderName: isOutgoing
+                                        ? AppStrings.you
+                                        : (message.senderName ?? ''),
+                                    sentAt: message.createdAt,
+                                    messageId: message.id,
+                                    attachmentId: message.attachmentId,
+                                  ),
+                                ),
+                              ),
+                    ),
+                  if (!(message.attachmentUrl != null &&
+                      (message.text.trim() == '📷 Photo' ||
+                          message.text.trim().isEmpty)))
+                    if (isOutgoing)
+                      SelectableText(message.text, style: bodyStyle)
+                    else
+                      TranslatedText(
+                        translatedText: message.text,
+                        originalText: message.originalText ?? '',
+                        sourceLanguage: message.sourceLanguage ?? '',
+                        isUncertain: message.isUncertain,
+                        hasFailed: message.hasFailed,
+                        isPending: message.isPending,
+                        fontSize: widget.fontSize,
+                        showTranslationLabel: widget.showTranslationLabels,
+                        onRetry: widget.onRetryTranslation,
+                        showOriginal: _showOriginal,
+                        onToggleOriginal: () =>
+                            setState(() => _showOriginal = !_showOriginal),
+                      ),
+                ],
                 if ((widget.showTimestamps && message.createdAt != null) ||
                     isOutgoing)
                   Padding(
@@ -396,6 +426,52 @@ class _MessageBubbleState extends State<MessageBubble> {
                 },
               ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MessageImageAttachment extends StatelessWidget {
+  const _MessageImageAttachment({
+    required this.url,
+    required this.title,
+    required this.onTap,
+  });
+
+  final String url;
+  final String title;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final provider = AppAvatar.imageProviderFor(url);
+    if (provider == null) {
+      return const SizedBox.shrink();
+    }
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: GestureDetector(
+        onTap: onTap,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(12),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(
+              maxWidth: 260,
+              maxHeight: 240,
+            ),
+            child: Image(
+              image: provider,
+              fit: BoxFit.cover,
+              errorBuilder: (_, _, _) => Container(
+                height: 120,
+                color: AppColors.secondarySurface,
+                child: const Center(
+                  child: Icon(Icons.broken_image_outlined),
+                ),
+              ),
+            ),
+          ),
         ),
       ),
     );

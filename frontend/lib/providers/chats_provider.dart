@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
@@ -17,11 +19,13 @@ class ChatCleanupState {
     this.clearedCutoffs = const {},
     this.clearedCategories = const {},
     this.clearedItemIds = const {},
+    this.hiddenMessageIds = const {},
   });
 
   final Map<String, int> clearedCutoffs;
   final Map<String, Set<StorageCategory>> clearedCategories;
   final Map<String, Set<String>> clearedItemIds;
+  final Map<String, Set<String>> hiddenMessageIds;
 
   int cutoffFor(String chatId) => clearedCutoffs[chatId] ?? 0;
 
@@ -29,6 +33,9 @@ class ChatCleanupState {
       clearedCategories[chatId] ?? const {};
 
   Set<String> itemsFor(String chatId) => clearedItemIds[chatId] ?? const {};
+
+  Set<String> hiddenMessagesFor(String chatId) =>
+      hiddenMessageIds[chatId] ?? const {};
 }
 
 class ChatCleanupNotifier extends Notifier<ChatCleanupState> {
@@ -42,10 +49,12 @@ class ChatCleanupNotifier extends Notifier<ChatCleanupState> {
     final cutoffs = await LocalPreferences.loadClearedCutoffs();
     final categories = await LocalPreferences.loadClearedCategories();
     final items = await LocalPreferences.loadClearedItemIds();
+    final hiddenMsgs = await LocalPreferences.loadHiddenMessageIds();
     state = ChatCleanupState(
       clearedCutoffs: cutoffs,
       clearedCategories: categories,
       clearedItemIds: items,
+      hiddenMessageIds: hiddenMsgs,
     );
   }
 
@@ -59,14 +68,19 @@ class ChatCleanupNotifier extends Notifier<ChatCleanupState> {
     final nextItems = Map<String, Set<String>>.from(
       state.clearedItemIds,
     )..remove(chatId);
+    final nextHidden = Map<String, Set<String>>.from(
+      state.hiddenMessageIds,
+    )..remove(chatId);
     state = ChatCleanupState(
       clearedCutoffs: nextCutoffs,
       clearedCategories: nextCats,
       clearedItemIds: nextItems,
+      hiddenMessageIds: nextHidden,
     );
     await LocalPreferences.saveClearedCutoffs(nextCutoffs);
     await LocalPreferences.saveClearedCategories(nextCats);
     await LocalPreferences.saveClearedItemIds(nextItems);
+    await LocalPreferences.saveHiddenMessageIds(nextHidden);
   }
 
   Future<void> addClearedCategories(
@@ -84,6 +98,7 @@ class ChatCleanupNotifier extends Notifier<ChatCleanupState> {
       clearedCutoffs: state.clearedCutoffs,
       clearedCategories: nextCats,
       clearedItemIds: state.clearedItemIds,
+      hiddenMessageIds: state.hiddenMessageIds,
     );
     await LocalPreferences.saveClearedCategories(nextCats);
   }
@@ -101,7 +116,31 @@ class ChatCleanupNotifier extends Notifier<ChatCleanupState> {
       clearedCutoffs: state.clearedCutoffs,
       clearedCategories: state.clearedCategories,
       clearedItemIds: nextItems,
+      hiddenMessageIds: state.hiddenMessageIds,
     );
+    await LocalPreferences.saveClearedItemIds(nextItems);
+  }
+
+  Future<void> hideMessageForMe(
+    String chatId, {
+    String? messageId,
+    String? attachmentId,
+  }) async {
+    final nextHidden = Map<String, Set<String>>.from(state.hiddenMessageIds);
+    if (messageId != null && messageId.isNotEmpty) {
+      nextHidden[chatId] = {...(nextHidden[chatId] ?? const {}), messageId};
+    }
+    final nextItems = Map<String, Set<String>>.from(state.clearedItemIds);
+    if (attachmentId != null && attachmentId.isNotEmpty) {
+      nextItems[chatId] = {...(nextItems[chatId] ?? const {}), attachmentId};
+    }
+    state = ChatCleanupState(
+      clearedCutoffs: state.clearedCutoffs,
+      clearedCategories: state.clearedCategories,
+      clearedItemIds: nextItems,
+      hiddenMessageIds: nextHidden,
+    );
+    await LocalPreferences.saveHiddenMessageIds(nextHidden);
     await LocalPreferences.saveClearedItemIds(nextItems);
   }
 }
@@ -332,17 +371,23 @@ class MessagesNotifier extends FamilyNotifier<List<Message>, String> {
     final cutoff = cleanup.cutoffFor(arg);
     final hideMessages =
         cleanup.categoriesFor(arg).contains(StorageCategory.messages);
+    final hiddenIds = cleanup.hiddenMessagesFor(arg);
 
     final visibleServer = hideMessages
         ? const <Message>[]
-        : _server.where((m) => m.sequence > cutoff).toList();
+        : _server
+            .where((m) => m.sequence > cutoff && !hiddenIds.contains(m.id))
+            .toList();
 
     final serverClientIds = visibleServer
         .map((m) => m.clientMessageId)
         .whereType<String>()
         .toSet();
     _outbox.removeWhere((id, m) => serverClientIds.contains(id));
-    state = [...visibleServer, ..._outbox.values];
+    state = [
+      ...visibleServer,
+      ..._outbox.values.where((m) => !hiddenIds.contains(m.id)),
+    ];
   }
 
   Future<void> reload() async {
@@ -447,6 +492,55 @@ class MessagesNotifier extends FamilyNotifier<List<Message>, String> {
     );
     _publish();
     await _deliver(clientId);
+  }
+
+  Future<void> sendImage({
+    required Uint8List bytes,
+    required String fileName,
+    required String mimeType,
+    String caption = '',
+    String? replyToId,
+    String? replyPreview,
+  }) async {
+    final repo = ref.read(repositoryProvider);
+    if (repo == null) {
+      return;
+    }
+    final clientId = _uuid();
+    final previewUri = 'data:$mimeType;base64,${base64Encode(bytes)}';
+    _outbox[clientId] = Message(
+      id: clientId,
+      text: caption.trim().isNotEmpty ? caption.trim() : '📷 Photo',
+      isOutgoing: true,
+      originalText: caption.trim().isNotEmpty ? caption.trim() : '📷 Photo',
+      status: DeliveryStatus.sending,
+      createdAt: DateTime.now(),
+      replyToId: replyToId,
+      replyPreview: replyPreview,
+      sequence: 1 << 30,
+      attachmentUrl: previewUri,
+      attachmentMimeType: mimeType,
+      attachmentFileName: fileName,
+    );
+    _publish();
+    try {
+      await repo.sendImageAttachment(
+        conversationId: arg,
+        clientMessageId: clientId,
+        bytes: bytes,
+        fileName: fileName,
+        mimeType: mimeType,
+        caption: caption,
+        replyToId: replyToId,
+      );
+      await reload();
+    } catch (_) {
+      final msg = _outbox[clientId];
+      if (msg != null) {
+        _outbox[clientId] = msg.copyWith(status: DeliveryStatus.failed);
+        _publish();
+      }
+    }
   }
 
   /// Retries a failed send with the SAME client id, so it can never duplicate.

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:bhasha_bridge/core/constants/app_strings.dart';
 import 'package:bhasha_bridge/core/router/route_names.dart';
 import 'package:bhasha_bridge/core/theme/app_theme.dart';
@@ -7,6 +9,9 @@ import 'package:bhasha_bridge/features/chat/chat_media_screen.dart';
 import 'package:bhasha_bridge/features/chat/chat_screen.dart';
 import 'package:bhasha_bridge/features/chat/contact_info_screen.dart';
 import 'package:bhasha_bridge/features/chat/message_composer.dart';
+import 'package:bhasha_bridge/features/chat/photo_send_preview_screen.dart';
+import 'package:bhasha_bridge/features/chat/photo_viewer_screen.dart';
+import 'package:bhasha_bridge/features/home/chat_list_tile.dart';
 import 'package:bhasha_bridge/models/chat.dart';
 import 'package:bhasha_bridge/models/chat_storage_info.dart';
 import 'package:bhasha_bridge/models/contact.dart';
@@ -531,6 +536,192 @@ void main() {
       await tester.tap(find.text('${AppStrings.voiceTab} (1)'));
       await tester.pumpAndSettle();
       expect(find.text('voice_01.m4a'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'ChatListTile shows last message and sent time below name, and ChatScreen shows date pills and updated composer',
+    (tester) async {
+      final now = DateTime.now();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light,
+          home: Scaffold(
+            body: ChatListTile(
+              chat: Chat(
+                id: 'd1',
+                name: 'Miruba',
+                lastMessage: 'Peace be upon you',
+                lastMessageAt: now,
+              ),
+              onTap: () {},
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('Miruba'), findsOneWidget);
+      expect(find.text('Peace be upon you'), findsOneWidget);
+      final hh = now.hour.toString().padLeft(2, '0');
+      final mm = now.minute.toString().padLeft(2, '0');
+      expect(find.text('$hh:$mm'), findsOneWidget);
+
+      final repo = _FakeDirectRepo(
+        currentUserId: 'u1',
+        contactInfo: const DirectContactInfo(
+          conversationId: 'd1',
+          userId: 'u2',
+          name: 'Miruba',
+          profileName: 'Miruba',
+        ),
+      );
+      await tester.pumpWidget(
+        _wrapRouter(repo: repo, home: const ChatScreen(chatId: 'd1')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byIcon(Icons.emoji_emotions_outlined), findsOneWidget);
+      expect(find.byIcon(Icons.attach_file), findsOneWidget);
+      expect(find.byIcon(Icons.mic_none), findsOneWidget);
+
+      await tester.tap(find.byIcon(Icons.attach_file));
+      await tester.pumpAndSettle();
+      expect(find.text(AppStrings.photosTab), findsOneWidget);
+      expect(find.text(AppStrings.camera), findsOneWidget);
+      expect(find.text('Share contact'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'PhotoSendPreviewScreen shows confirmation caption bar, caps at 5 photos, rotates, and returns selected photos',
+    (tester) async {
+      final pngBytes = base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
+      );
+      final initial = List.generate(
+        6,
+        (i) => PendingPhotoItem(
+          bytes: pngBytes,
+          fileName: 'photo_$i.png',
+          mimeType: 'image/png',
+        ),
+      );
+      List<PendingPhotoItem>? result;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light,
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: ElevatedButton(
+                onPressed: () async {
+                  result = await Navigator.push<List<PendingPhotoItem>>(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => PhotoSendPreviewScreen(
+                        initialPhotos: initial,
+                        recipientName: 'Miruba',
+                      ),
+                    ),
+                  );
+                },
+                child: const Text('Open preview'),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Open preview'));
+      await tester.pumpAndSettle();
+
+      // Capped to 5 photos and displays Cancel, Download, Rotate, Sticker, Pencil.
+      expect(find.text('1/5'), findsOneWidget);
+      expect(find.text('Miruba'), findsOneWidget);
+      expect(find.text('Add a caption...'), findsOneWidget);
+      expect(find.byTooltip(AppStrings.cancel), findsOneWidget);
+      expect(find.byTooltip(AppStrings.download), findsOneWidget);
+      expect(find.byTooltip('Rotate'), findsOneWidget);
+      expect(find.byTooltip('Sticker'), findsOneWidget);
+      expect(find.byTooltip('Pencil'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Sticker'));
+      await tester.pumpAndSettle();
+      expect(find.text('🙏 Ayubowan!'), findsOneWidget);
+      await tester.tap(find.text('🙏 Ayubowan!'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Undo'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Pencil'));
+      await tester.pumpAndSettle();
+      await tester.drag(find.byType(InteractiveViewer), const Offset(40, 40));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('Rotate'));
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), 'See this photo');
+      await tester.tap(find.byIcon(Icons.send));
+      await tester.pumpAndSettle();
+
+      expect(result, isNotNull);
+      expect(result!.length, 5);
+      expect(result!.first.caption, 'See this photo');
+      expect(result!.first.stickers, isNotEmpty);
+      expect(result!.first.strokes, isNotEmpty);
+    },
+  );
+
+  testWidgets(
+    'PhotoViewerScreen shows 3 top actions, 3-dots menu items, and Delete for me confirmation',
+    (tester) async {
+      const dataUrl =
+          'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+      final repo = _FakeDirectRepo(
+        currentUserId: 'u1',
+        contactInfo: const DirectContactInfo(
+          conversationId: 'd1',
+          userId: 'u2',
+          name: 'Miruba',
+          profileName: 'Miruba',
+        ),
+      );
+
+      await tester.pumpWidget(
+        _wrapRouter(
+          repo: repo,
+          home: PhotoViewerScreen(
+            imageUrl: dataUrl,
+            fileName: 'schedule.png',
+            senderName: 'You',
+            sentAt: DateTime(2026, 12, 2, 19, 27),
+            chatId: 'd1',
+            messageId: 'm1',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('You'), findsOneWidget);
+      expect(find.text('2 December, 19:27'), findsOneWidget);
+      expect(find.byIcon(Icons.download_outlined), findsOneWidget);
+      expect(find.byIcon(Icons.shortcut), findsOneWidget);
+      expect(find.byTooltip('More options'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('More options'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Edit'), findsOneWidget);
+      expect(find.text('Share'), findsOneWidget);
+      expect(find.text('Star'), findsOneWidget);
+      expect(find.text('Show in chat'), findsOneWidget);
+      expect(find.text('Rotate'), findsOneWidget);
+      expect(find.text('Delete'), findsOneWidget);
+
+      await tester.tap(find.text('Delete'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Delete for me'), findsOneWidget);
+      expect(find.text(AppStrings.cancel), findsOneWidget);
     },
   );
 }

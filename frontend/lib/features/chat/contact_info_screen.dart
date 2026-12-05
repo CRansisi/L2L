@@ -19,6 +19,7 @@ import '../../providers/profile_provider.dart';
 import '../../providers/storage_provider.dart';
 import '../../shared/widgets/app_avatar.dart';
 import '../../shared/widgets/empty_state.dart';
+import 'photo_viewer_screen.dart';
 
 /// Direct chat Contact Info screen:
 /// - Avatar, name, phone number, language, and Edit Contact (syncs to phone on mobile)
@@ -635,8 +636,27 @@ class _ContactInfoScreenState extends ConsumerState<ContactInfoScreen> {
                             mediaBytes: storageBytes,
                             onOpenMedia: _openChatMedia,
                             onManageStorage: _openManageStorage,
-                            onImageTap: (item) =>
-                                _previewImage(item.resolvedUrl, item.title),
+                            onImageTap: (item) async {
+                              final url = item.resolvedUrl;
+                              if (url == null || url.isEmpty) {
+                                return;
+                              }
+                              final changed = await Navigator.of(context).push<bool>(
+                                MaterialPageRoute<bool>(
+                                  builder: (_) => PhotoViewerScreen(
+                                    imageUrl: url,
+                                    fileName: item.title,
+                                    senderName: displayName,
+                                    sentAt: item.createdAt,
+                                    chatId: widget.chatId,
+                                    attachmentId: item.id,
+                                  ),
+                                ),
+                              );
+                              if (changed == true) {
+                                await _load();
+                              }
+                            },
                           ),
                           const SizedBox(height: 16),
                           _GroupsInCommonCard(
