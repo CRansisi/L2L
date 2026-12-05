@@ -7,5 +7,10 @@ supabase/.temp/
 supabase/.branches/
 frontend/dart_defines.json
 *.service-account.json
+model-service/.venv/
+model-service/.cache/
+model-service/weights/
+**/__pycache__/
+*.pyc
 
 scripts/.dev_users.json

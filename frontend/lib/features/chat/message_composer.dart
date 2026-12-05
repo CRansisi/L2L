@@ -6,10 +6,14 @@ import '../../core/constants/app_strings.dart';
 class MessageComposer extends StatefulWidget {
   const MessageComposer({
     required this.onSend,
+    this.onVoiceTap,
+    this.isRecording = false,
     super.key,
   });
 
   final ValueChanged<String> onSend;
+  final VoidCallback? onVoiceTap;
+  final bool isRecording;
 
   @override
   State<MessageComposer> createState() => _MessageComposerState();
@@ -43,6 +47,22 @@ class _MessageComposerState extends State<MessageComposer> {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
+            if (widget.onVoiceTap != null) ...[
+              IconButton(
+                tooltip: widget.isRecording
+                    ? AppStrings.voiceStopTooltip
+                    : AppStrings.voiceRecordTooltip,
+                onPressed: widget.onVoiceTap,
+                icon: Icon(
+                  widget.isRecording ? Icons.stop_circle : Icons.mic_none,
+                  color: widget.isRecording
+                      ? Theme.of(context).colorScheme.error
+                      : null,
+                ),
+                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+              ),
+              const SizedBox(width: 4),
+            ],
             Expanded(
               child: TextField(
                 controller: _controller,

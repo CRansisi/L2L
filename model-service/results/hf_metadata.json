@@ -1,0 +1,288 @@
+[
+  {
+    "repo_id": "lebiraja/tamil-tanglish-translit-v2",
+    "pipeline_tag": "other",
+    "library_name": "pytorch",
+    "license": "apache-2.0",
+    "downloads": 0,
+    "total_repo_mb": 12.1,
+    "files": [
+      {
+        "rfilename": ".gitattributes",
+        "size_mb": 0.0
+      },
+      {
+        "rfilename": "LICENSE",
+        "size_mb": 0.01
+      },
+      {
+        "rfilename": "README.md",
+        "size_mb": 0.0
+      },
+      {
+        "rfilename": "SHA256SUMS",
+        "size_mb": 0.0
+      },
+      {
+        "rfilename": "config.json",
+        "size_mb": 0.0
+      },
+      {
+        "rfilename": "example.py",
+        "size_mb": 0.0
+      },
+      {
+        "rfilename": "model.pt",
+        "size_mb": 12.06
+      },
+      {
+        "rfilename": "translit/__init__.py",
+        "size_mb": 0.0
+      },
+      {
+        "rfilename": "translit/data.py",
+        "size_mb": 0.0
+      },
+      {
+        "rfilename": "translit/decode.py",
+        "size_mb": 0.0
+      },
+      {
+        "rfilename": "translit/infer.py",
+        "size_mb": 0.0
+      },
+      {
+        "rfilename": "translit/models.py",
+        "size_mb": 0.01
+      }
+    ]
+  },
+  {
+    "repo_id": "AI4Bharat/IndicXlit",
+    "pipeline_tag": null,
+    "library_name": null,
+    "license": "mit",
+    "downloads": 0,
+    "total_repo_mb": 261.59,
+    "files": [
+      {
+        "rfilename": ".gitattributes",
+        "size_mb": 0.0
+      },
+      {
+        "rfilename": "README.md",
+        "size_mb": 0.0
+      },
+      {
+        "rfilename": "indicxlit-en-indic-v1.0/corpus-bin/dict.as.txt",
+        "size_mb": 0.01
+      },
+      {
+        "rfilename": "indicxlit-en-indic-v1.0/corpus-bin/dict.bn.txt",
+        "size_mb": 0.01
+      },
+      {
+        "rfilename": "indicxlit-en-indic-v1.0/corpus-bin/dict.brx.txt",
+        "size_mb": 0.01
+      },
+      {
+        "rfilename": "indicxlit-en-indic-v1.0/corpus-bin/dict.en.txt",
+        "size_mb": 0.0
+      },
+      {
+        "rfilename": "indicxlit-en-indic-v1.0/corpus-bin/dict.gom.txt",
+        "size_mb": 0.01
+      },
+      {
+        "rfilename": "indicxlit-en-indic-v1.0/corpus-bin/dict.gu.txt",
+        "size_mb": 0.01
+      },
+      {
+        "rfilename": "indicxlit-en-indic-v1.0/corpus-bin/dict.hi.txt",
+        "size_mb": 0.01
+      },
+      {
+        "rfilename": "indicxlit-en-indic-v1.0/corpus-bin/dict.kn.txt",
+        "size_mb": 0.01
+      },
+      {
+        "rfilename": "indicxlit-en-indic-v1.0/corpus-bin/dict.ks.txt",
+        "size_mb": 0.01
+      },
+      {
+        "rfilename": "indicxlit-en-indic-v1.0/corpus-bin/dict.mai.txt",
+        "size_mb": 0.01
+      }
+    ]
+  },
+  {
+    "repo_id": "AI4Bharat/IndicLID",
+    "error": "401 Client Error. (Request ID: Root=1-6b131930-34c9cd9c6400629e2aab52d5;137c0668-a924-4f76-bf36-b0486dd4479b)\n\nRepository Not Found for url: https://huggingface.co/api/models/AI4Bharat/IndicLID?blobs=true.\nPlease make sure you specified the correct `repo_id` and `repo_type`.\nIf you are trying to access a private or gated repo, make sure you are authenticated and your token has the required permissions.\nFor more details, see https://huggingface.co/docs/huggingface_hub/authentication\nInvalid username or password."
+  },
+  {
+    "repo_id": "vishnu-n/Morgan-Tanglish-v7",
+    "pipeline_tag": "sentence-similarity",
+    "library_name": "sentence-transformers",
+    "license": "apache-2.0",
+    "downloads": 145,
+    "total_repo_mb": 465.68,
+    "files": [
+      {
+        "rfilename": ".gitattributes",
+        "size_mb": 0.0
+      },
+      {
+        "rfilename": "1_Pooling/config.json",
+        "size_mb": 0.0
+      },
+      {
+        "rfilename": "README.md",
+        "size_mb": 0.01
+      },
+      {
+        "rfilename": "ablation_study.png",
+        "size_mb": 0.1
+      },
+      {
+        "rfilename": "benchmark_comparison.png",
+        "size_mb": 0.1
+      },
+      {
+        "rfilename": "config.json",
+        "size_mb": 0.0
+      },
+      {
+        "rfilename": "config_sentence_transformers.json",
+        "size_mb": 0.0
+      },
+      {
+        "rfilename": "model.safetensors",
+        "size_mb": 448.83
+      },
+      {
+        "rfilename": "modules.json",
+        "size_mb": 0.0
+      },
+      {
+        "rfilename": "ranking_quality.png",
+        "size_mb": 0.09
+      },
+      {
+        "rfilename": "score_distribution.png",
+        "size_mb": 0.09
+      },
+      {
+        "rfilename": "sentence_bert_config.json",
+        "size_mb": 0.0
+      }
+    ]
+  },
+  {
+    "repo_id": "Timegravity/tamil-lm-2b-instruct",
+    "pipeline_tag": "image-text-to-text",
+    "library_name": "transformers",
+    "license": "apache-2.0",
+    "downloads": 108,
+    "total_repo_mb": 4447.21,
+    "files": [
+      {
+        "rfilename": ".gitattributes",
+        "size_mb": 0.0
+      },
+      {
+        "rfilename": "APP_AND_PACK_LICENSES.md",
+        "size_mb": 0.02
+      },
+      {
+        "rfilename": "DATACARD.md",
+        "size_mb": 0.07
+      },
+      {
+        "rfilename": "LICENSES.md",
+        "size_mb": 0.06
+      },
+      {
+        "rfilename": "README.md",
+        "size_mb": 0.06
+      },
+      {
+        "rfilename": "chat_template.jinja",
+        "size_mb": 0.01
+      },
+      {
+        "rfilename": "config.json",
+        "size_mb": 0.0
+      },
+      {
+        "rfilename": "eval_results/artifacts.json",
+        "size_mb": 0.0
+      },
+      {
+        "rfilename": "eval_results/base_test.json",
+        "size_mb": 0.01
+      },
+      {
+        "rfilename": "eval_results/benign_sweep_sft_r4c.json",
+        "size_mb": 0.0
+      },
+      {
+        "rfilename": "eval_results/bos_before_after.json",
+        "size_mb": 0.0
+      },
+      {
+        "rfilename": "eval_results/cmp_Gemma-3-1B-it_chat_test.json",
+        "size_mb": 0.01
+      }
+    ]
+  },
+  {
+    "repo_id": "murai-labs/agaram-2.5b-instruct",
+    "pipeline_tag": "text-generation",
+    "library_name": "transformers",
+    "license": "apache-2.0",
+    "downloads": 896,
+    "total_repo_mb": 4824.23,
+    "files": [
+      {
+        "rfilename": ".gitattributes",
+        "size_mb": 0.0
+      },
+      {
+        "rfilename": "LICENSE",
+        "size_mb": 0.01
+      },
+      {
+        "rfilename": "NOTICE",
+        "size_mb": 0.0
+      },
+      {
+        "rfilename": "README.md",
+        "size_mb": 0.02
+      },
+      {
+        "rfilename": "chat_template.jinja",
+        "size_mb": 0.0
+      },
+      {
+        "rfilename": "config.json",
+        "size_mb": 0.0
+      },
+      {
+        "rfilename": "generation_config.json",
+        "size_mb": 0.0
+      },
+      {
+        "rfilename": "model.safetensors",
+        "size_mb": 4817.53
+      },
+      {
+        "rfilename": "tokenizer.json",
+        "size_mb": 6.67
+      },
+      {
+        "rfilename": "tokenizer_config.json",
+        "size_mb": 0.0
+      }
+    ]
+  }
+]

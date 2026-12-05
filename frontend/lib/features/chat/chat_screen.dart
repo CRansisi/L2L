@@ -5,15 +5,18 @@ import 'package:go_router/go_router.dart';
 import '../../core/constants/app_strings.dart';
 import '../../core/router/route_names.dart';
 import '../../models/message.dart';
+import '../../models/voice_snippet.dart';
 import '../../providers/backend_providers.dart';
 import '../../providers/chats_provider.dart';
 import '../../providers/profile_provider.dart';
 import '../../providers/settings_provider.dart';
+import '../../providers/voice_snippet_provider.dart';
 import '../../shared/widgets/empty_state.dart';
 import 'chat_app_bar.dart';
 import 'message_bubble.dart';
 import 'message_composer.dart';
 import 'typing_indicator.dart';
+import 'voice_snippet_panel.dart';
 
 class ChatScreen extends ConsumerStatefulWidget {
   const ChatScreen({required this.chatId, super.key});
@@ -206,7 +209,24 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                 icon: const Icon(Icons.close),
               ),
             ),
-          MessageComposer(onSend: _sendMessage),
+          VoiceSnippetPanel(
+            conversationId: widget.chatId,
+            onConfirmSend: _sendMessage,
+          ),
+          MessageComposer(
+            onSend: _sendMessage,
+            isRecording: ref.watch(voiceSnippetProvider).status ==
+                VoiceSnippetStatus.recording,
+            onVoiceTap: () {
+              final voice = ref.read(voiceSnippetProvider);
+              final voiceNotifier = ref.read(voiceSnippetProvider.notifier);
+              if (voice.status == VoiceSnippetStatus.recording) {
+                voiceNotifier.stopAndProcess();
+              } else {
+                voiceNotifier.startRecording(conversationId: widget.chatId);
+              }
+            },
+          ),
         ],
       ),
     );

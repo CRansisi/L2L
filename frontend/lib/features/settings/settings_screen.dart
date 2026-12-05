@@ -65,8 +65,7 @@ class SettingsScreen extends ConsumerWidget {
             minTileHeight: 64,
             leading: const Icon(Icons.mic_none),
             title: const Text(AppStrings.voiceInput),
-            subtitle: const Text(AppStrings.comingSoon),
-            enabled: false,
+            subtitle: const Text(AppStrings.voiceAvailableInChat),
           ),
           ListTile(
             minTileHeight: 64,
