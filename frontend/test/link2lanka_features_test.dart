@@ -1,0 +1,712 @@
+import 'package:bhasha_bridge/core/constants/app_languages.dart';
+import 'package:bhasha_bridge/core/constants/app_strings.dart';
+import 'package:bhasha_bridge/core/router/route_names.dart';
+import 'package:bhasha_bridge/core/theme/app_theme.dart';
+import 'package:bhasha_bridge/core/utils/notification_feedback_service.dart';
+import 'package:bhasha_bridge/features/chat/chat_app_bar.dart';
+import 'package:bhasha_bridge/features/chat/chat_screen.dart';
+import 'package:bhasha_bridge/features/chat/message_bubble.dart';
+import 'package:bhasha_bridge/features/home/filter_chips.dart';
+import 'package:bhasha_bridge/features/home/home_screen.dart';
+import 'package:bhasha_bridge/features/settings/camera_capture_screen.dart';
+import 'package:bhasha_bridge/features/settings/change_number_confirm_screen.dart';
+import 'package:bhasha_bridge/features/settings/change_number_input_screen.dart';
+import 'package:bhasha_bridge/features/settings/change_number_intro_screen.dart';
+import 'package:bhasha_bridge/features/settings/chat_history_screen.dart';
+import 'package:bhasha_bridge/features/settings/chat_storage_detail_screen.dart';
+import 'package:bhasha_bridge/features/settings/edit_profile_screen.dart';
+import 'package:bhasha_bridge/features/settings/notifications_screen.dart';
+import 'package:bhasha_bridge/features/settings/settings_screen.dart';
+import 'package:bhasha_bridge/features/settings/storage_screen.dart';
+import 'package:bhasha_bridge/models/app_settings.dart';
+import 'package:bhasha_bridge/models/chat.dart';
+import 'package:bhasha_bridge/models/chat_storage_info.dart';
+import 'package:bhasha_bridge/models/message.dart';
+import 'package:bhasha_bridge/models/user_profile.dart';
+import 'package:bhasha_bridge/providers/chats_provider.dart';
+import 'package:bhasha_bridge/providers/filter_provider.dart';
+import 'package:bhasha_bridge/providers/profile_provider.dart';
+import 'package:bhasha_bridge/providers/settings_provider.dart';
+import 'package:bhasha_bridge/providers/storage_provider.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+class _FakeMessagesNotifier extends MessagesNotifier {
+  _FakeMessagesNotifier(this.initial);
+  final List<Message> initial;
+
+  @override
+  List<Message> build(String arg) => initial;
+
+  @override
+  Future<void> reload() async {}
+}
+
+class _FakeChatsNotifier extends ChatsNotifier {
+  _FakeChatsNotifier(this.initial);
+  final List<Chat> initial;
+
+  @override
+  List<Chat> build() => initial;
+}
+
+class _FakeProfileNotifier extends ProfileNotifier {
+  _FakeProfileNotifier(this.initial);
+  final UserProfile initial;
+
+  @override
+  UserProfile? build() => initial;
+}
+
+class _FakeStorageNotifier extends StorageNotifier {
+  _FakeStorageNotifier(this.initial);
+  final StorageState initial;
+
+  @override
+  StorageState build() => initial;
+
+  @override
+  Future<void> deleteCategories(
+    String chatId,
+    Set<StorageCategory> categories,
+  ) async {
+    state = state.copyWith(
+      chats: [
+        for (final info in state.chats)
+          if (info.chatId == chatId)
+            info.clearingCategories(categories)
+          else
+            info,
+      ],
+    );
+  }
+
+  @override
+  Future<void> clearChat(String chatId) async {
+    state = state.copyWith(
+      chats: [
+        for (final info in state.chats)
+          if (info.chatId == chatId)
+            ChatStorageInfo(
+              chatId: info.chatId,
+              chatName: info.chatName,
+              photoPath: info.photoPath,
+              isGroup: info.isGroup,
+            )
+          else
+            info,
+      ],
+    );
+  }
+}
+
+void main() {
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+  });
+
+  tearDown(() {
+    NotificationFeedbackService.instance.clearActiveLed();
+  });
+
+  group('Dynamic unread category counts', () {
+    test('counts unread chats, not message totals, and excludes read items', () {
+      const chats = [
+        Chat(id: '1', name: 'Amaya', unreadCount: 5, isFavourite: true),
+        Chat(id: '2', name: 'Nimal', unreadCount: 0, isFavourite: true),
+        Chat(id: '3', name: 'Family Group', unreadCount: 3, isGroup: true),
+        Chat(id: '4', name: 'Work Group', unreadCount: 0, isGroup: true),
+        Chat(id: '5', name: 'Kavi', unreadCount: 2),
+      ];
+
+      expect(categoryUnreadCount(chats, ChatFilter.all), 0);
+      expect(categoryUnreadCount(chats, ChatFilter.unread), 3);
+      expect(categoryUnreadCount(chats, ChatFilter.favourites), 1);
+      expect(categoryUnreadCount(chats, ChatFilter.groups), 1);
+    });
+
+    testWidgets('FilterChips displays All, Unread, Favourites, Groups & counts',
+        (tester) async {
+      const chats = [
+        Chat(id: '1', name: 'Amaya', unreadCount: 5, isFavourite: true),
+        Chat(id: '2', name: 'Nimal', unreadCount: 0, isFavourite: true),
+        Chat(id: '3', name: 'Family Group', unreadCount: 3, isGroup: true),
+      ];
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            chatsProvider.overrideWith(() => _FakeChatsNotifier(chats)),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.light,
+            home: const Scaffold(body: FilterChips()),
+          ),
+        ),
+      );
+
+      expect(find.text(AppStrings.all), findsOneWidget);
+      expect(find.text(AppStrings.unread), findsOneWidget);
+      expect(find.text(AppStrings.favourites), findsOneWidget);
+      expect(find.text(AppStrings.groups), findsOneWidget);
+      expect(find.text('2'), findsOneWidget);
+      expect(find.text('1'), findsNWidgets(2));
+    });
+
+    testWidgets('HomeScreen uses rounded-square add-chat FAB icon',
+        (tester) async {
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            chatsProvider.overrideWith(() => _FakeChatsNotifier(const [])),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.light,
+            home: const HomeScreen(),
+          ),
+        ),
+      );
+
+      expect(find.byIcon(Icons.add_comment_outlined), findsOneWidget);
+    });
+  });
+
+  group('Settings, Edit Profile, and Change Number flow', () {
+    testWidgets('Settings shows profile & 3 options without Account row',
+        (tester) async {
+      const profile = UserProfile(
+        name: 'Kasun Perera',
+        phone: '771234567',
+        preferredLanguage: AppLanguages.sinhala,
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            profileProvider.overrideWith(() => _FakeProfileNotifier(profile)),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.light,
+            home: const SettingsScreen(),
+          ),
+        ),
+      );
+
+      expect(find.text('Kasun Perera'), findsOneWidget);
+      expect(find.text('+94 771234567'), findsOneWidget);
+      expect(find.text(AppLanguages.sinhala.nativeName), findsOneWidget);
+      expect(find.text(AppStrings.chatHistory), findsOneWidget);
+      expect(find.text(AppStrings.notifications), findsOneWidget);
+      expect(find.text(AppStrings.storage), findsOneWidget);
+      expect(find.text('Account'), findsNothing);
+    });
+
+    testWidgets(
+        'EditProfile has field icons, camera-only trigger, Save Changes logic & logout',
+        (tester) async {
+      const profile = UserProfile(
+        name: 'Kasun Perera',
+        phone: '771234567',
+        preferredLanguage: AppLanguages.english,
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            profileProvider.overrideWith(() => _FakeProfileNotifier(profile)),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.light,
+            home: const EditProfileScreen(),
+          ),
+        ),
+      );
+
+      expect(find.text(AppStrings.saveChanges), findsNothing);
+      expect(find.byIcon(Icons.person_outline), findsOneWidget);
+      expect(find.byIcon(Icons.language), findsOneWidget);
+      expect(find.byIcon(Icons.phone_outlined), findsOneWidget);
+      expect(find.text('+94 771234567'), findsOneWidget);
+      expect(find.text(AppStrings.logOut), findsOneWidget);
+
+      // Camera icon opens CameraCaptureScreen directly (no gallery/delete sheet).
+      await tester.tap(find.byIcon(Icons.camera_alt));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byType(CameraCaptureScreen), findsOneWidget);
+      expect(find.text('Gallery'), findsNothing);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      // Editing name shows Save Changes and reverting hides it.
+      await tester.enterText(
+        find.widgetWithText(TextFormField, AppStrings.name),
+        'Kasun Silva',
+      );
+      await tester.pump();
+      expect(find.text(AppStrings.saveChanges), findsOneWidget);
+
+      await tester.enterText(
+        find.widgetWithText(TextFormField, AppStrings.name),
+        'Kasun Perera',
+      );
+      await tester.pump();
+      expect(find.text(AppStrings.saveChanges), findsNothing);
+
+      await tester.tap(find.text(AppStrings.logOut));
+      await tester.pumpAndSettle();
+      expect(find.text(AppStrings.logOutConfirm), findsOneWidget);
+    });
+
+    testWidgets('Full 3-screen Change Number flow validates and updates profile',
+        (tester) async {
+      const profile = UserProfile(
+        name: 'Kasun Perera',
+        phone: '771234567',
+        preferredLanguage: AppLanguages.english,
+      );
+
+      final container = ProviderContainer(
+        overrides: [
+          profileProvider.overrideWith(() => _FakeProfileNotifier(profile)),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final router = GoRouter(
+        initialLocation: RouteNames.editProfile,
+        routes: [
+          GoRoute(
+            path: RouteNames.editProfile,
+            builder: (_, _) => const EditProfileScreen(),
+          ),
+          GoRoute(
+            path: RouteNames.changeNumber,
+            builder: (_, _) => const ChangeNumberIntroScreen(),
+          ),
+          GoRoute(
+            path: RouteNames.changeNumberInput,
+            builder: (_, _) => const ChangeNumberInputScreen(),
+          ),
+          GoRoute(
+            path: RouteNames.changeNumberConfirm,
+            builder: (_, state) => ChangeNumberConfirmScreen(
+              newPhoneE164: (state.extra as String?) ?? '',
+            ),
+          ),
+        ],
+      );
+      addTearDown(router.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp.router(
+            theme: AppTheme.light,
+            routerConfig: router,
+          ),
+        ),
+      );
+
+      // Click phone number in Edit Profile -> navigates to Screen 1.
+      await tester.tap(find.text('+94 771234567'));
+      await tester.pumpAndSettle();
+      expect(find.text(AppStrings.changeNumber), findsOneWidget);
+      expect(find.text(AppStrings.changeNumberNote1), findsOneWidget);
+
+      // Screen 1 -> Next -> Screen 2.
+      await tester.tap(find.text(AppStrings.next));
+      await tester.pumpAndSettle();
+      expect(find.text(AppStrings.currentPhoneNumber), findsOneWidget);
+      expect(find.text(AppStrings.newPhoneNumber), findsOneWidget);
+
+      // Wrong current number must not proceed.
+      await tester.enterText(
+        find.widgetWithText(TextFormField, AppStrings.currentPhoneNumber),
+        '770000000',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextFormField, AppStrings.newPhoneNumber),
+        '779876543',
+      );
+      await tester.tap(find.text(AppStrings.next));
+      await tester.pumpAndSettle();
+      expect(find.text(AppStrings.currentPhoneMismatch), findsOneWidget);
+      expect(find.text(AppStrings.shareNewNumber), findsNothing);
+
+      // Matching current number + valid new number -> Screen 3.
+      await tester.enterText(
+        find.widgetWithText(TextFormField, AppStrings.currentPhoneNumber),
+        '771234567',
+      );
+      await tester.tap(find.text(AppStrings.next));
+      await tester.pumpAndSettle();
+      expect(
+        find.text("You're about to change your number to +94 779876543"),
+        findsOneWidget,
+      );
+      expect(find.text(AppStrings.shareNewNumber), findsOneWidget);
+
+      // Done -> updates profile and returns to Edit Profile with new number.
+      await tester.tap(find.text(AppStrings.done));
+      await tester.pumpAndSettle();
+      expect(container.read(profileProvider)?.phone, '+94779876543');
+      expect(find.text('+94 779876543'), findsOneWidget);
+    });
+  });
+
+  group('Notifications settings', () {
+    testWidgets(
+        'Conversation Tones, Notification Tone, Vibrate & Light dialogs persist choices',
+        (tester) async {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: AppTheme.light,
+            home: const NotificationsScreen(),
+          ),
+        ),
+      );
+
+      expect(find.text(AppStrings.conversationTones), findsOneWidget);
+      expect(find.text(AppStrings.notificationTone), findsOneWidget);
+      expect(find.text('Tone 1'), findsNWidgets(2));
+      expect(find.text('Tone 2'), findsOneWidget);
+      expect(find.text('Tone 3'), findsOneWidget);
+
+      // Toggle Conversation Tones OFF.
+      await tester.tap(find.text(AppStrings.conversationTones));
+      await tester.pump();
+      expect(container.read(settingsProvider).conversationTones, isFalse);
+
+      // Select Tone 2.
+      await tester.tap(find.text('Tone 2'));
+      await tester.pump();
+      expect(
+        container.read(settingsProvider).notificationTone,
+        NotificationTone.tone2,
+      );
+
+      // Vibrate dialog: Cancel discards, OK saves.
+      await tester.scrollUntilVisible(
+        find.text(AppStrings.vibrate),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(find.text(AppStrings.vibrate));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Long'));
+      await tester.tap(find.text('Long'));
+      await tester.pump();
+      await tester.tap(find.text(AppStrings.cancel));
+      await tester.pumpAndSettle();
+      expect(
+        container.read(settingsProvider).vibrateMode,
+        VibrateMode.defaultMode,
+      );
+
+      await tester.tap(find.text(AppStrings.vibrate));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Short'));
+      await tester.tap(find.text('Short'));
+      await tester.pump();
+      await tester.tap(find.text(AppStrings.ok));
+      await tester.pumpAndSettle();
+      expect(container.read(settingsProvider).vibrateMode, VibrateMode.short);
+
+      // Light dialog: Cancel discards, OK saves.
+      await tester.scrollUntilVisible(
+        find.text(AppStrings.light),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(find.text(AppStrings.light));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Cyan'));
+      await tester.tap(find.text('Cyan'));
+      await tester.pump();
+      await tester.tap(find.text(AppStrings.cancel));
+      await tester.pumpAndSettle();
+      expect(
+        container.read(settingsProvider).notificationLight,
+        NotificationLight.none,
+      );
+
+      await tester.tap(find.text(AppStrings.light));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Blue'));
+      await tester.tap(find.text('Blue'));
+      await tester.pump();
+      await tester.tap(find.text(AppStrings.ok));
+      await tester.pumpAndSettle();
+      expect(
+        container.read(settingsProvider).notificationLight,
+        NotificationLight.blue,
+      );
+      await tester.pump(const Duration(seconds: 2));
+    });
+  });
+
+  group('Chat History settings and MessageBubble', () {
+    testWidgets(
+        'MessageBubble hides original by default and toggles Show/Hide original',
+        (tester) async {
+      const msg = Message(
+        id: 'm1',
+        text: 'Hello friend',
+        originalText: 'ආයුබෝවන් යාලුවා',
+        sourceLanguage: 'Sinhala',
+        isOutgoing: false,
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light,
+          home: const Scaffold(
+            body: MessageBubble(
+              message: msg,
+              isGroup: false,
+              showOriginalByDefault: false,
+              fontSize: 17.5,
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('Hello friend'), findsOneWidget);
+      expect(find.text('Translated from Sinhala'), findsOneWidget);
+      expect(find.text(AppStrings.showOriginal), findsOneWidget);
+      expect(find.text('ආයුබෝවන් යාලුවා'), findsNothing);
+
+      final textWidget = tester.widget<SelectableText>(
+        find.byWidgetPredicate(
+          (w) => w is SelectableText && w.data == 'Hello friend',
+        ),
+      );
+      expect(textWidget.style?.fontSize, 17.5);
+
+      await tester.tap(find.text(AppStrings.showOriginal));
+      await tester.pump();
+      expect(find.text('ආයුබෝවන් යාලුවා'), findsOneWidget);
+      expect(find.text(AppStrings.hideOriginal), findsOneWidget);
+
+      await tester.tap(find.text(AppStrings.hideOriginal));
+      await tester.pump();
+      expect(find.text('ආයුබෝවන් යාලුවා'), findsNothing);
+      expect(find.text(AppStrings.showOriginal), findsOneWidget);
+    });
+
+    testWidgets(
+        'ChatScreen shows chevron back arrow and group sender avatar only on first consecutive message',
+        (tester) async {
+      const groupChat = Chat(
+        id: 'g1',
+        name: 'Class Friends',
+        isGroup: true,
+      );
+      const msgs = [
+        Message(
+          id: 'm1',
+          text: 'First from Priya',
+          isOutgoing: false,
+          senderId: 'u_priya',
+          senderName: 'Priya',
+          sequence: 1,
+        ),
+        Message(
+          id: 'm2',
+          text: 'Second from Priya',
+          isOutgoing: false,
+          senderId: 'u_priya',
+          senderName: 'Priya',
+          sequence: 2,
+        ),
+        Message(
+          id: 'm3',
+          text: 'Reply from Nimal',
+          isOutgoing: false,
+          senderId: 'u_nimal',
+          senderName: 'Nimal',
+          sequence: 3,
+        ),
+      ];
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            chatsProvider.overrideWith(() => _FakeChatsNotifier([groupChat])),
+            messagesProvider.overrideWith(() => _FakeMessagesNotifier(msgs)),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.light,
+            home: const ChatScreen(chatId: 'g1'),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(
+        find.descendant(
+          of: find.byType(ChatAppBar),
+          matching: find.byIcon(Icons.chevron_left),
+        ),
+        findsOneWidget,
+      );
+      // Priya sent 2 consecutive messages -> only 1 avatar ('P') and 1 name ('Priya').
+      expect(find.text('P'), findsOneWidget);
+      expect(find.text('Priya'), findsOneWidget);
+      // Nimal sent 1 message after Priya -> 1 avatar ('N') and 1 name ('Nimal').
+      expect(find.text('N'), findsOneWidget);
+      expect(find.text('Nimal'), findsOneWidget);
+    });
+
+    testWidgets(
+        'ChatHistoryScreen shows Font Size preview cards and updates settings',
+        (tester) async {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: AppTheme.light,
+            home: const ChatHistoryScreen(),
+          ),
+        ),
+      );
+
+      expect(find.text(AppStrings.fontSizePreviewSample), findsNWidgets(4));
+
+      await tester.tap(find.text(AppStrings.fontSizeExtraLarge));
+      await tester.pump();
+      expect(
+        container.read(settingsProvider).fontSize,
+        MessageFontSize.extraLarge,
+      );
+
+      await tester.ensureVisible(find.text(AppStrings.showOriginalText).last);
+      await tester.tap(find.text(AppStrings.showOriginalText).last);
+      await tester.pump();
+      expect(container.read(settingsProvider).showOriginalByDefault, isTrue);
+    });
+  });
+
+  group('Storage management', () {
+    testWidgets(
+        'Clearing or deleting one chat updates total without touching others',
+        (tester) async {
+      const chat1 = ChatStorageInfo(
+        chatId: 'c1',
+        chatName: 'Amaya',
+        messageCount: 2,
+        messageBytes: 1024,
+        imageCount: 1,
+        imageBytes: 2048,
+        items: [
+          ChatStorageItem(
+            id: 'i1',
+            category: StorageCategory.images,
+            title: 'photo.jpg',
+            bytes: 2048,
+          ),
+        ],
+      );
+      const chat2 = ChatStorageInfo(
+        chatId: 'c2',
+        chatName: 'Group Chat',
+        isGroup: true,
+        messageCount: 4,
+        messageBytes: 4096,
+      );
+
+      final container = ProviderContainer(
+        overrides: [
+          storageProvider.overrideWith(
+            () => _FakeStorageNotifier(
+              const StorageState(chats: [chat1, chat2]),
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: AppTheme.light,
+            home: const ChatStorageDetailScreen(chatId: 'c1'),
+          ),
+        ),
+      );
+
+      expect(find.text('Review Chat Data'), findsNothing);
+      expect(container.read(storageProvider).totalBytes, 7168);
+
+      await tester.ensureVisible(find.text(AppStrings.imagesLabel));
+      await tester.tap(find.text(AppStrings.imagesLabel));
+      await tester.pump();
+      await tester.ensureVisible(find.text(AppStrings.deleteSelected));
+      await tester.tap(find.text(AppStrings.deleteSelected));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(AppStrings.deleteSelected).last);
+      await tester.pumpAndSettle();
+
+      expect(container.read(storageProvider).findChat('c1')?.imageBytes, 0);
+      expect(container.read(storageProvider).findChat('c1')?.messageBytes, 1024);
+      expect(container.read(storageProvider).findChat('c2')?.messageBytes, 4096);
+      expect(container.read(storageProvider).totalBytes, 5120);
+
+      await tester.ensureVisible(find.text(AppStrings.clearAllMessages));
+      await tester.tap(find.text(AppStrings.clearAllMessages));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(AppStrings.clearAllMessages).last);
+      await tester.pumpAndSettle();
+
+      expect(container.read(storageProvider).findChat('c1')?.totalBytes, 0);
+      expect(container.read(storageProvider).findChat('c2')?.totalBytes, 4096);
+      expect(container.read(storageProvider).totalBytes, 4096);
+    });
+
+    testWidgets('StorageScreen renders total used and chat list',
+        (tester) async {
+      const storageState = StorageState(
+        chats: [
+          ChatStorageInfo(
+            chatId: 'c1',
+            chatName: 'Amaya',
+            messageCount: 3,
+            messageBytes: 2048,
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            storageProvider.overrideWith(
+              () => _FakeStorageNotifier(storageState),
+            ),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.light,
+            home: const StorageScreen(),
+          ),
+        ),
+      );
+
+      expect(find.text(AppStrings.totalUsed), findsOneWidget);
+      expect(find.text('Amaya'), findsOneWidget);
+      expect(find.text('3 messages'), findsOneWidget);
+      expect(find.text('2.0 KB'), findsNWidgets(2));
+    });
+  });
+}

@@ -4,6 +4,8 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/constants/app_strings.dart';
 import '../../core/router/route_names.dart';
+import '../../core/theme/app_colors.dart';
+import '../../core/utils/notification_feedback_service.dart';
 import '../../providers/chats_provider.dart';
 import '../../providers/filter_provider.dart';
 import '../../shared/widgets/empty_state.dart';
@@ -47,10 +49,41 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final visibleChats = matchingChats
         .where((chat) => chat.name.toLowerCase().contains(_query.toLowerCase()))
         .toList();
+
     return Scaffold(
+      backgroundColor: AppColors.mainSurface,
       appBar: AppBar(
         title: const Text(AppStrings.home),
         actions: [
+          ValueListenableBuilder<Color?>(
+            valueListenable:
+                NotificationFeedbackService.instance.activeLedBlink,
+            builder: (_, color, _) {
+              if (color == null) {
+                return const SizedBox.shrink();
+              }
+              return Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: Center(
+                  child: Container(
+                    width: 11,
+                    height: 11,
+                    decoration: BoxDecoration(
+                      color: color,
+                      shape: BoxShape.circle,
+                      boxShadow: [
+                        BoxShadow(
+                          color: color.withValues(alpha: 0.75),
+                          blurRadius: 8,
+                          spreadRadius: 2,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
           IconButton(
             tooltip: AppStrings.settings,
             onPressed: () => context.push(RouteNames.settings),
@@ -60,11 +93,19 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       ),
       body: Column(
         children: [
-          SearchField(
-            controller: _searchController,
-            onChanged: (query) => setState(() => _query = query),
+          Container(
+            color: AppColors.mainSurface,
+            child: Column(
+              children: [
+                SearchField(
+                  controller: _searchController,
+                  onChanged: (query) => setState(() => _query = query),
+                ),
+                const FilterChips(),
+                const Divider(height: 1),
+              ],
+            ),
           ),
-          const FilterChips(),
           Expanded(
             child: visibleChats.isEmpty
                 ? EmptyState(
@@ -73,8 +114,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                         : AppStrings.noResults,
                     icon: Icons.chat_bubble_outline,
                   )
-                : ListView.builder(
+                : ListView.separated(
                     itemCount: visibleChats.length,
+                    separatorBuilder: (_, _) => const Divider(indent: 80),
                     itemBuilder: (context, index) => ChatListTile(
                       chat: visibleChats[index],
                       onTap: () => context.push(
@@ -91,7 +133,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       floatingActionButton: FloatingActionButton(
         tooltip: AppStrings.contacts,
         onPressed: () => context.push(RouteNames.contacts),
-        child: const Icon(Icons.person_add_alt_1),
+        child: const Icon(Icons.add_comment_outlined, size: 26),
       ),
     );
   }

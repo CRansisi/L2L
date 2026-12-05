@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/constants/app_strings.dart';
 import '../../core/router/route_names.dart';
+import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text_styles.dart';
 import '../../providers/backend_providers.dart';
 import '../../providers/chats_provider.dart';
@@ -66,6 +67,7 @@ class _CreateGroupScreenState extends ConsumerState<CreateGroupScreen> {
   Widget build(BuildContext context) {
     final contacts = ref.watch(contactsProvider);
     return Scaffold(
+      backgroundColor: AppColors.mainSurface,
       appBar: AppBar(title: const Text(AppStrings.newGroup)),
       body: SafeArea(
         child: Column(

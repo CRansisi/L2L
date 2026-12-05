@@ -1,5 +1,5 @@
 abstract final class AppStrings {
-  static const appName = 'Link To Lanka';
+  static const appName = 'Link2Lanka';
   static const createAccount = 'Create account';
   static const createAccountTitle = 'Create your account';
   static const verifyNumber = 'Verify your number';
@@ -9,11 +9,11 @@ abstract final class AppStrings {
   static const editDetails = 'Edit details';
   static const contactsPermissionTitle = 'Find people you know';
   static const contactsPermissionBody =
-      'Allow contacts access to find people who use Link To Lanka.';
+      'Allow contacts access to find people who use Link2Lanka.';
   static const allow = 'Allow';
   static const allowAccess = 'Allow access';
   static const notNow = 'Not now';
-  static const home = 'Link To Lanka';
+  static const home = 'Link2Lanka';
   static const settings = 'Settings';
   static const contacts = 'Contacts';
   static const search = 'Search';
@@ -29,25 +29,109 @@ abstract final class AppStrings {
   static const phoneNumber = 'Phone number';
   static const preferredLanguage = 'Preferred language';
   static const profilePhoto = 'Profile photo';
-  static const changePhoto = 'Change photo';
-  static const removePhoto = 'Remove photo';
-  static const account = 'Account';
-  static const chatHistory = 'Chat history';
+  static const camera = 'Camera';
+  static const gallery = 'Gallery';
+  static const deletePhoto = 'Delete Photo';
+  static const cameraPermissionDenied =
+      'Camera permission is required to take a photo.';
+  static const cameraUnavailable =
+      'Camera capture is unavailable on this device.';
+  static const openSettings = 'Open Settings';
+  static const takePhoto = 'Take Photo';
+  static const retake = 'Retake';
+  static const usePhoto = 'Confirm';
+  static const changeNumber = 'Change Number';
+  static const changeNumberIntroTitle = 'Changing your phone number';
+  static const changeNumberNote1 =
+      'Changing your phone number will transfer your account information and settings to the new number.';
+  static const changeNumberNote2 =
+      'Make sure your new number can receive verification messages.';
+  static const changeNumberNote3 =
+      'Your groups and existing conversations should remain available.';
+  static const next = 'Next';
+  static const done = 'Done';
+  static const updating = 'Updating…';
+  static const ok = 'OK';
+  static const country = 'Code';
+  static const enterOldPhonePrompt = 'Enter your current phone number:';
+  static const enterNewPhonePrompt = 'Enter your new phone number:';
+  static const currentPhoneNumber = 'Current phone number';
+  static const newPhoneNumber = 'New phone number';
+  static const currentPhoneMismatch =
+      'Entered number does not match your current registered phone number.';
+  static const newPhoneMustDiffer =
+      'New phone number must be different from your current number.';
+  static const aboutToChangeNumber =
+      "You're about to change your number to {phone}";
+  static const shareNewNumber = 'Share my new number with my contacts';
+  static const phoneUpdateFailed =
+      'Could not update phone number. Please try again.';
+  static const phoneNumberUpdated = 'Phone number updated to {phone}.';
+  static const fontSizePreviewSample = 'Ayubowan! Welcome to Link2Lanka.';
+  static const editProfile = 'Edit Profile';
+  static const saveChanges = 'Save Changes';
+  static const chatHistory = 'Chat History';
+  static const chatHistorySubtitle =
+      'Original text, font size, and chat preferences.';
   static const notifications = 'Notifications';
+  static const notificationsSubtitle = 'Alerts, sound, and message previews.';
   static const storage = 'Storage';
+  static const storageSubtitle = 'Storage usage by individual chats.';
   static const save = 'Save';
   static const logOut = 'Log out';
   static const cancel = 'Cancel';
   static const confirm = 'Confirm';
   static const logOutConfirm = 'Are you sure you want to log out?';
   static const contactsAccess = 'Contacts access';
-  static const showOriginalByDefault = 'Show original text by default';
-  static const clearAllChats = 'Clear all chats';
-  static const clearChatsConfirm = 'Tap again to clear all chats.';
+  static const showOriginalText = 'Show Original Text';
+  static const showOriginalTextSubtitle =
+      'Display the original message alongside its translated version.';
+  static const fontSize = 'Font Size';
+  static const fontSizeSmall = 'Small';
+  static const fontSizeMedium = 'Medium';
+  static const fontSizeLarge = 'Large';
+  static const fontSizeExtraLarge = 'Extra Large';
+  static const chatDisplayPreferences = 'Chat Display Preferences';
+  static const showTimestamps = 'Show message timestamps';
+  static const showTimestampsSubtitle =
+      'Display sent and received times inside message bubbles.';
+  static const showTranslationLabels = 'Show translation language label';
+  static const showTranslationLabelsSubtitle =
+      'Show which language each incoming message was translated from.';
+  static const compactLayout = 'Compact message spacing';
+  static const compactLayoutSubtitle =
+      'Reduce vertical spacing between chat bubbles.';
+  static const clearChatHistory = 'Clear Chat History';
+  static const clearAllChats = 'Clear All Chats';
+  static const clearAllChatsWarning =
+      'This will remove all chat history and reset unread counts on this device. This action cannot be undone.';
+  static const clearChatConfirmTitle = 'Clear this chat?';
+  static const clearChatWarning =
+      'All messages and media in this chat will be cleared without affecting any other conversations.';
+  static const manageStorage = 'Manage Storage';
   static const messageNotifications = 'Message notifications';
   static const notificationSound = 'Sound';
   static const translatedPreview = 'Translated preview';
-  static const totalUsed = 'Total used';
+  static const conversationTones = 'Conversation Tones';
+  static const conversationTonesSubtitle =
+      'Play sounds for incoming and outgoing messages.';
+  static const notificationTone = 'Notification Tone';
+  static const vibrate = 'Vibrate';
+  static const light = 'Light';
+  static const lightDeviceNote =
+      'LED colour is applied where supported by your device.';
+  static const totalUsed = 'Total Storage Used';
+  static const chatsStorageBreakdown = 'Chats';
+  static const messagesLabel = 'Messages';
+  static const imagesLabel = 'Images';
+  static const videosLabel = 'Videos';
+  static const documentsLabel = 'Documents';
+  static const voiceMessagesLabel = 'Voice messages';
+  static const deleteSelected = 'Delete Selected';
+  static const deleteSelectedTitle = 'Delete selected data?';
+  static const deleteSelectedWarning =
+      'Selected data categories for this chat will be deleted. Other chats will not be affected.';
+  static const clearAllMessages = 'Clear All Messages';
   static const clear = 'Clear';
   static const noStorage = 'No chats are using storage yet.';
   static const showOriginal = 'Show original';
@@ -56,12 +140,9 @@ abstract final class AppStrings {
   static const translationFailed = 'Translation failed';
   static const typing = 'Typing';
   static const translatedFrom = 'Translated from {language}';
+  static const originalLabel = 'Original ({language})';
   static const messagesShownIn = 'Messages are shown in {language} automatically.';
   static const messageHint = 'Message';
-  static const comingSoon = 'Coming soon';
-  static const translationHistory = 'Translation history';
-  static const voiceInput = 'Voice input';
-  static const shareTranslation = 'Share translation';
   static const noResults = 'No results found.';
   static const invalidName = 'Enter your name.';
   static const invalidPhone = 'Enter a valid 9-digit phone number.';
@@ -78,8 +159,9 @@ abstract final class AppStrings {
   static const verificationPlaceholder =
       'Verification will be connected later.';
   static const errorTitle = 'Something went wrong.';
-  static const usedAmount = '0 MB';
-  static const chatsCleared = 'All chats cleared.';
+  static const chatsCleared = 'All chat history cleared.';
+  static const chatCleared = 'Chat messages cleared.';
+  static const selectedDataDeleted = 'Selected chat data deleted.';
   static const saved = 'Changes saved.';
   static const messageCharacterCountLabel = '{current} of {maximum} characters';
   static const messageCountLabel = '{current}/{maximum}';
@@ -109,10 +191,14 @@ abstract final class AppStrings {
   static const removeMember = 'Remove from group';
   static const leaveGroup = 'Leave group';
   static const messageDeleted = 'This message was deleted.';
-  static const aiNotice = 'Messages are processed by external AI services (Google Gemini) to translate them. Link To Lanka is not end-to-end encrypted.';
+  static const aiNotice =
+      'Messages are processed by external AI services (Google Gemini) to translate them. Link2Lanka is not end-to-end encrypted.';
   static const actionFailed = 'Something went wrong. Please try again.';
   static const codeInvalid = 'That code is not valid. Try again.';
   static const otpSendFailed = 'Could not send the code. Check your connection.';
+  static const directChatSubtitle = 'Direct chat';
+  static const groupChatSubtitle = 'Group chat';
+  static const phoneReadOnlyHint = 'Phone number cannot be changed';
 
   static String messageCharacterCount(int current, int maximum) =>
       messageCharacterCountLabel
@@ -123,6 +209,5 @@ abstract final class AppStrings {
       .replaceFirst('{current}', '$current')
       .replaceFirst('{maximum}', '$maximum');
 
-  static String resendCountdown(int seconds) =>
-      '$resendCode ($seconds s)';
+  static String resendCountdown(int seconds) => '$resendCode ($seconds s)';
 }

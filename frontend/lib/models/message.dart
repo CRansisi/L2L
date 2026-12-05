@@ -7,7 +7,10 @@ class Message {
     required this.isOutgoing,
     this.originalText,
     this.sourceLanguage,
+    this.senderId,
     this.senderName,
+    this.senderPhone,
+    this.senderPhotoPath,
     this.isUncertain = false,
     this.hasFailed = false,
     this.isPending = false,
@@ -26,7 +29,10 @@ class Message {
   final bool isOutgoing;
   final String? originalText;
   final String? sourceLanguage;
+  final String? senderId;
   final String? senderName;
+  final String? senderPhone;
+  final String? senderPhotoPath;
   final bool isUncertain;
   final bool hasFailed;
 
@@ -47,7 +53,10 @@ class Message {
         isOutgoing: isOutgoing,
         originalText: originalText,
         sourceLanguage: sourceLanguage,
+        senderId: senderId,
         senderName: senderName,
+        senderPhone: senderPhone,
+        senderPhotoPath: senderPhotoPath,
         isUncertain: isUncertain,
         hasFailed: hasFailed,
         isPending: isPending,

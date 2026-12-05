@@ -11,6 +11,7 @@ class AppTextField extends StatelessWidget {
     this.onChanged,
     this.readOnly = false,
     this.prefix,
+    this.prefixIcon,
     this.inputAction,
     this.autofocus = false,
     this.obscureText = false,
@@ -26,6 +27,7 @@ class AppTextField extends StatelessWidget {
   final ValueChanged<String>? onChanged;
   final bool readOnly;
   final Widget? prefix;
+  final Widget? prefixIcon;
   final TextInputAction? inputAction;
   final bool autofocus;
   final bool obscureText;
@@ -35,7 +37,11 @@ class AppTextField extends StatelessWidget {
   Widget build(BuildContext context) {
     return TextFormField(
       controller: controller,
-      decoration: InputDecoration(labelText: label, prefix: prefix),
+      decoration: InputDecoration(
+        labelText: label,
+        prefix: prefix,
+        prefixIcon: prefixIcon,
+      ),
       keyboardType: keyboardType,
       validator: validator,
       maxLength: maxLength,
