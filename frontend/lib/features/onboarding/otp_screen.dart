@@ -9,6 +9,7 @@ import '../../core/constants/app_limits.dart';
 import '../../core/constants/app_strings.dart';
 import '../../core/router/route_names.dart';
 import '../../core/theme/app_text_styles.dart';
+import '../../core/utils/phone_countries.dart';
 import '../../providers/backend_providers.dart';
 import '../../providers/profile_provider.dart';
 import '../../shared/widgets/app_text_field.dart';
@@ -82,7 +83,7 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
     });
     try {
       await repo.verifyOtp(
-        phone: '${AppStrings.countryCode}${profile?.phone ?? ''}',
+        phone: PhoneCountries.toE164(profile?.phone ?? ''),
         code: code,
       );
       // Existing users may have a different name/language stored; apply the
@@ -115,7 +116,7 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
     if (repo != null && profile != null) {
       try {
         await repo.sendOtp(
-          phone: '${AppStrings.countryCode}${profile.phone}',
+          phone: PhoneCountries.toE164(profile.phone),
           name: profile.name,
           languageCode: profile.preferredLanguage?.code ?? 'en',
         );
@@ -148,7 +149,7 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
             ),
             const SizedBox(height: 12),
             Text(
-              '${AppStrings.otpHelp} ${AppStrings.countryCode} ${ref.watch(profileProvider)?.phone ?? ''}',
+              '${AppStrings.otpHelp} ${PhoneCountries.formatDisplay(ref.watch(profileProvider)?.phone ?? '')}',
             ),
             const SizedBox(height: 24),
             AppTextField(

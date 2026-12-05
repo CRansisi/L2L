@@ -3,15 +3,91 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
+import '../core/utils/local_preferences.dart';
+import '../core/utils/notification_feedback_service.dart';
 import '../data/l2l_repository.dart';
 import '../models/chat.dart';
+import '../models/chat_storage_info.dart';
 import '../models/message.dart';
 import 'backend_providers.dart';
+import 'settings_provider.dart';
+
+class ChatCleanupState {
+  const ChatCleanupState({
+    this.clearedCutoffs = const {},
+    this.clearedCategories = const {},
+  });
+
+  final Map<String, int> clearedCutoffs;
+  final Map<String, Set<StorageCategory>> clearedCategories;
+
+  int cutoffFor(String chatId) => clearedCutoffs[chatId] ?? 0;
+
+  Set<StorageCategory> categoriesFor(String chatId) =>
+      clearedCategories[chatId] ?? const {};
+}
+
+class ChatCleanupNotifier extends Notifier<ChatCleanupState> {
+  @override
+  ChatCleanupState build() {
+    Future.microtask(_load);
+    return const ChatCleanupState();
+  }
+
+  Future<void> _load() async {
+    final cutoffs = await LocalPreferences.loadClearedCutoffs();
+    final categories = await LocalPreferences.loadClearedCategories();
+    state = ChatCleanupState(
+      clearedCutoffs: cutoffs,
+      clearedCategories: categories,
+    );
+  }
+
+  Future<void> setChatCutoff(String chatId, int upToSequence) async {
+    final nextCutoffs = Map<String, int>.from(state.clearedCutoffs);
+    final current = nextCutoffs[chatId] ?? 0;
+    nextCutoffs[chatId] = upToSequence > current ? upToSequence : current;
+    final nextCats = Map<String, Set<StorageCategory>>.from(
+      state.clearedCategories,
+    )..remove(chatId);
+    state = ChatCleanupState(
+      clearedCutoffs: nextCutoffs,
+      clearedCategories: nextCats,
+    );
+    await LocalPreferences.saveClearedCutoffs(nextCutoffs);
+    await LocalPreferences.saveClearedCategories(nextCats);
+  }
+
+  Future<void> addClearedCategories(
+    String chatId,
+    Set<StorageCategory> categories,
+  ) async {
+    if (categories.isEmpty) {
+      return;
+    }
+    final nextCats = Map<String, Set<StorageCategory>>.from(
+      state.clearedCategories,
+    );
+    nextCats[chatId] = {...(nextCats[chatId] ?? const {}), ...categories};
+    state = ChatCleanupState(
+      clearedCutoffs: state.clearedCutoffs,
+      clearedCategories: nextCats,
+    );
+    await LocalPreferences.saveClearedCategories(nextCats);
+  }
+}
+
+final chatCleanupProvider =
+    NotifierProvider<ChatCleanupNotifier, ChatCleanupState>(
+  ChatCleanupNotifier.new,
+);
 
 class ChatsNotifier extends Notifier<List<Chat>> {
   Timer? _debounce;
-  final Set<String> _hidden = {};
+  final Set<String> _clearedIds = {};
   List<Chat> _all = const [];
+  bool _initialLoaded = false;
+  final Map<String, int> _lastUnread = {};
 
   @override
   List<Chat> build() {
@@ -40,22 +116,98 @@ class ChatsNotifier extends Notifier<List<Chat>> {
       return;
     }
     try {
-      _all = await repo.listConversations();
-      state = _all.where((chat) => !_hidden.contains(chat.id)).toList();
+      final fetched = await repo.listConversations();
+      final cleanup = ref.read(chatCleanupProvider);
+      final next = fetched.map((chat) {
+        final cleared = _clearedIds.contains(chat.id) ||
+            cleanup.categoriesFor(chat.id).contains(StorageCategory.messages);
+        if (cleared) {
+          return chat.copyWith(clearLastMessage: true, unreadCount: 0);
+        }
+        return chat;
+      }).toList();
+
+      if (_initialLoaded) {
+        final hasNewIncoming = next.any(
+          (chat) => chat.unreadCount > (_lastUnread[chat.id] ?? 0),
+        );
+        if (hasNewIncoming) {
+          unawaited(
+            NotificationFeedbackService.instance
+                .playIncomingMessageAlert(ref.read(settingsProvider)),
+          );
+        }
+      }
+      _initialLoaded = true;
+      for (final chat in next) {
+        _lastUnread[chat.id] = chat.unreadCount;
+      }
+      _all = next;
+      state = _all;
     } catch (_) {
       // Keep the last known list; realtime/reconnect will refresh again.
     }
   }
 
-  /// Hides chats from this device's list only. Messages stay on the server.
-  void clearAll() {
-    _hidden.addAll(_all.map((chat) => chat.id));
-    state = const [];
+  /// Immediately updates unread count to 0 when a chat is opened so category
+  /// chips update without waiting for a round-trip.
+  void markChatReadLocally(String chatId) {
+    final source = _all.isNotEmpty ? _all : state;
+    _all = [
+      for (final chat in source)
+        if (chat.id == chatId) chat.copyWith(unreadCount: 0) else chat,
+    ];
+    state = _all;
   }
 
-  void clearChat(String chatId) {
-    _hidden.add(chatId);
-    state = state.where((chat) => chat.id != chatId).toList();
+  /// Immediately updates favourite status in memory so Favourites count updates
+  /// without waiting for a network refresh.
+  void setFavouriteLocally(String chatId, bool isFavourite) {
+    final source = _all.isNotEmpty ? _all : state;
+    _all = [
+      for (final chat in source)
+        if (chat.id == chatId) chat.copyWith(isFavourite: isFavourite) else chat,
+    ];
+    state = _all;
+  }
+
+  /// Clears messages in a single chat on this device without affecting others.
+  Future<void> clearChat(String chatId) async {
+    _clearedIds.add(chatId);
+    final repo = ref.read(repositoryProvider);
+    var cutoff = ref.read(chatCleanupProvider).cutoffFor(chatId);
+    if (repo != null && repo.isSignedIn) {
+      try {
+        final latestSeq = await repo.latestMessageSequence(chatId);
+        if (latestSeq > cutoff) {
+          cutoff = latestSeq;
+        }
+        if (cutoff > 0) {
+          await repo.markRead(chatId, cutoff);
+        }
+      } catch (_) {}
+    }
+    await ref.read(chatCleanupProvider.notifier).setChatCutoff(
+          chatId,
+          cutoff > 0 ? cutoff : (1 << 20),
+        );
+    _all = [
+      for (final chat in _all)
+        if (chat.id == chatId)
+          chat.copyWith(clearLastMessage: true, unreadCount: 0)
+        else
+          chat,
+    ];
+    state = _all;
+    ref.invalidate(messagesProvider(chatId));
+  }
+
+  /// Clears message history across all chats on this device and resets unread counts.
+  Future<void> clearAll() async {
+    final ids = _all.map((chat) => chat.id).toList();
+    for (final id in ids) {
+      await clearChat(id);
+    }
   }
 }
 
@@ -70,11 +222,13 @@ class MessagesNotifier extends FamilyNotifier<List<Message>, String> {
   bool hasMore = true;
   int _markedRead = 0;
   bool _ensureRequested = false;
+  bool _initialLoadDone = false;
 
   @override
   List<Message> build(String arg) {
     final userId = ref.watch(sessionUserIdProvider).valueOrNull;
     final repo = ref.watch(repositoryProvider);
+    ref.watch(chatCleanupProvider);
     if (repo == null || userId == null) {
       return const [];
     }
@@ -93,10 +247,21 @@ class MessagesNotifier extends FamilyNotifier<List<Message>, String> {
   }
 
   void _publish() {
-    final serverClientIds =
-        _server.map((m) => m.clientMessageId).whereType<String>().toSet();
+    final cleanup = ref.read(chatCleanupProvider);
+    final cutoff = cleanup.cutoffFor(arg);
+    final hideMessages =
+        cleanup.categoriesFor(arg).contains(StorageCategory.messages);
+
+    final visibleServer = hideMessages
+        ? const <Message>[]
+        : _server.where((m) => m.sequence > cutoff).toList();
+
+    final serverClientIds = visibleServer
+        .map((m) => m.clientMessageId)
+        .whereType<String>()
+        .toSet();
     _outbox.removeWhere((id, m) => serverClientIds.contains(id));
-    state = [..._server, ..._outbox.values];
+    state = [...visibleServer, ..._outbox.values];
   }
 
   Future<void> reload() async {
@@ -125,11 +290,39 @@ class MessagesNotifier extends FamilyNotifier<List<Message>, String> {
     if (incoming.isNotEmpty) {
       final latestSequence = incoming.last.sequence;
       if (latestSequence > _markedRead) {
+        final shouldPlayTone = _initialLoadDone && _markedRead > 0;
         _markedRead = latestSequence;
+        if (shouldPlayTone) {
+          final settings = ref.read(settingsProvider);
+          if (settings.conversationTones) {
+            unawaited(
+              NotificationFeedbackService.instance
+                  .playConversationTone(settings),
+            );
+            if (settings.messageNotifications) {
+              unawaited(
+                NotificationFeedbackService.instance
+                    .triggerVibration(settings.vibrateMode),
+              );
+              NotificationFeedbackService.instance
+                  .triggerLedBlink(settings.notificationLight);
+            }
+          } else {
+            unawaited(
+              NotificationFeedbackService.instance
+                  .playIncomingMessageAlert(settings),
+            );
+          }
+        }
+        ref.read(chatsProvider.notifier).markChatReadLocally(arg);
         await repo.markDelivered(arg);
         await repo.markRead(arg, latestSequence);
+        unawaited(ref.read(chatsProvider.notifier).refresh());
       }
+    } else {
+      ref.read(chatsProvider.notifier).markChatReadLocally(arg);
     }
+    _initialLoadDone = true;
     if (incoming.any((m) => m.isPending)) {
       if (!_ensureRequested) {
         _ensureRequested = true;

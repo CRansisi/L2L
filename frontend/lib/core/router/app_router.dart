@@ -11,8 +11,12 @@ import '../../features/onboarding/contacts_permission_screen.dart';
 import '../../features/onboarding/create_account_screen.dart';
 import '../../features/onboarding/otp_screen.dart';
 import '../../features/onboarding/splash_screen.dart';
-import '../../features/settings/account_screen.dart';
+import '../../features/settings/change_number_confirm_screen.dart';
+import '../../features/settings/change_number_input_screen.dart';
+import '../../features/settings/change_number_intro_screen.dart';
 import '../../features/settings/chat_history_screen.dart';
+import '../../features/settings/chat_storage_detail_screen.dart';
+import '../../features/settings/edit_profile_screen.dart';
 import '../../features/settings/notifications_screen.dart';
 import '../../features/settings/settings_screen.dart';
 import '../../features/settings/storage_screen.dart';
@@ -82,8 +86,26 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => const SettingsScreen(),
       ),
       GoRoute(
+        path: RouteNames.editProfile,
+        builder: (context, state) => const EditProfileScreen(),
+      ),
+      GoRoute(
         path: RouteNames.account,
-        builder: (context, state) => const AccountScreen(),
+        builder: (context, state) => const EditProfileScreen(),
+      ),
+      GoRoute(
+        path: RouteNames.changeNumber,
+        builder: (context, state) => const ChangeNumberIntroScreen(),
+      ),
+      GoRoute(
+        path: RouteNames.changeNumberInput,
+        builder: (context, state) => const ChangeNumberInputScreen(),
+      ),
+      GoRoute(
+        path: RouteNames.changeNumberConfirm,
+        builder: (context, state) => ChangeNumberConfirmScreen(
+          newPhoneE164: (state.extra as String?) ?? '',
+        ),
       ),
       GoRoute(
         path: RouteNames.chatHistory,
@@ -96,6 +118,12 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: RouteNames.storage,
         builder: (context, state) => const StorageScreen(),
+      ),
+      GoRoute(
+        path: RouteNames.storageDetail,
+        builder: (context, state) => ChatStorageDetailScreen(
+          chatId: Uri.decodeComponent(state.pathParameters['id'] ?? ''),
+        ),
       ),
     ],
     errorBuilder: (context, state) => Scaffold(

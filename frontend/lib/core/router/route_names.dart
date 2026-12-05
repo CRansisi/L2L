@@ -9,8 +9,13 @@ abstract final class RouteNames {
   static const createGroup = '/new-group';
   static const groupInfo = '/chat/:id/info';
   static const settings = '/settings';
+  static const editProfile = '/settings/profile';
   static const account = '/settings/account';
+  static const changeNumber = '/settings/change-number';
+  static const changeNumberInput = '/settings/change-number/input';
+  static const changeNumberConfirm = '/settings/change-number/confirm';
   static const chatHistory = '/settings/chat-history';
   static const notifications = '/settings/notifications';
   static const storage = '/settings/storage';
+  static const storageDetail = '/settings/storage/:id';
 }

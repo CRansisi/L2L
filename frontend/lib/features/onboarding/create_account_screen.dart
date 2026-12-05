@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -16,6 +14,7 @@ import '../../models/user_profile.dart';
 import '../../providers/backend_providers.dart';
 import '../../providers/onboarding_provider.dart';
 import '../../providers/profile_provider.dart';
+import '../../shared/widgets/app_avatar.dart';
 import '../../shared/widgets/app_text_field.dart';
 import '../../shared/widgets/language_selector.dart';
 import '../../shared/widgets/primary_button.dart';
@@ -142,9 +141,7 @@ class _CreateAccountScreenState extends ConsumerState<CreateAccountScreen> {
                     customBorder: const CircleBorder(),
                     child: CircleAvatar(
                       radius: 48,
-                      backgroundImage: _photoPath == null
-                          ? null
-                          : FileImage(File(_photoPath!)),
+                      backgroundImage: AppAvatar.imageProviderFor(_photoPath),
                       child: _photoPath == null
                           ? const Icon(Icons.add_a_photo_outlined, size: 30)
                           : null,

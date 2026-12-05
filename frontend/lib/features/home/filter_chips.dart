@@ -2,7 +2,24 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/constants/app_strings.dart';
+import '../../core/theme/app_colors.dart';
+import '../../models/chat.dart';
+import '../../providers/chats_provider.dart';
 import '../../providers/filter_provider.dart';
+
+/// Computes per-category unread chat counts (counting chats, not messages).
+int categoryUnreadCount(List<Chat> chats, ChatFilter filter) {
+  switch (filter) {
+    case ChatFilter.all:
+      return 0;
+    case ChatFilter.unread:
+      return chats.where((c) => c.unreadCount > 0).length;
+    case ChatFilter.favourites:
+      return chats.where((c) => c.isFavourite && c.unreadCount > 0).length;
+    case ChatFilter.groups:
+      return chats.where((c) => c.isGroup && c.unreadCount > 0).length;
+  }
+}
 
 class FilterChips extends ConsumerWidget {
   const FilterChips({super.key});
@@ -10,26 +27,81 @@ class FilterChips extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final selected = ref.watch(filterProvider);
+    final chats = ref.watch(chatsProvider);
     final notifier = ref.read(filterProvider.notifier);
+
     final labels = {
       ChatFilter.all: AppStrings.all,
       ChatFilter.unread: AppStrings.unread,
       ChatFilter.favourites: AppStrings.favourites,
       ChatFilter.groups: AppStrings.groups,
     };
+
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
       child: Row(
         children: ChatFilter.values.map((filter) {
+          final isSelected = selected == filter;
+          final count = categoryUnreadCount(chats, filter);
           return Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4),
-            child: FilterChip(
-              label: Text(labels[filter]!),
-              selected: selected == filter,
-              onSelected: (_) => notifier.select(filter),
-              showCheckmark: false,
-              materialTapTargetSize: MaterialTapTargetSize.padded,
+            padding: const EdgeInsets.only(right: 8),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(20),
+              onTap: () => notifier.select(filter),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 150),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: isSelected
+                      ? AppColors.primary
+                      : AppColors.secondarySurface,
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(
+                    color: isSelected ? AppColors.primary : AppColors.border,
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      labels[filter]!,
+                      style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                            color: isSelected
+                                ? Colors.white
+                                : AppColors.textPrimary,
+                            fontWeight: FontWeight.w600,
+                          ),
+                    ),
+                    if (count > 0) ...[
+                      const SizedBox(width: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 1,
+                        ),
+                        decoration: BoxDecoration(
+                          color: isSelected
+                              ? Colors.white.withValues(alpha: 0.24)
+                              : AppColors.primary,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          '$count',
+                          style:
+                              Theme.of(context).textTheme.labelSmall?.copyWith(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
             ),
           );
         }).toList(),

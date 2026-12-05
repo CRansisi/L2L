@@ -9,19 +9,25 @@ class LanguageSelector extends StatelessWidget {
     required this.value,
     required this.onChanged,
     this.asDropdown = false,
+    this.prefixIcon,
     super.key,
   });
 
   final AppLanguage? value;
   final ValueChanged<AppLanguage> onChanged;
   final bool asDropdown;
+  final Widget? prefixIcon;
 
   @override
   Widget build(BuildContext context) {
     if (asDropdown) {
       return DropdownButtonFormField<AppLanguage>(
-        value: value,
-        decoration: const InputDecoration(labelText: AppStrings.preferredLanguage),
+        key: ValueKey(value?.code),
+        initialValue: value,
+        decoration: InputDecoration(
+          labelText: AppStrings.preferredLanguage,
+          prefixIcon: prefixIcon,
+        ),
         items: AppLanguages.supported
             .map(
               (language) => DropdownMenuItem(

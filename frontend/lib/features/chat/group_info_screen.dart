@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/constants/app_strings.dart';
 import '../../core/router/route_names.dart';
+import '../../core/theme/app_colors.dart';
 import '../../data/l2l_repository.dart';
 import '../../providers/backend_providers.dart';
 import '../../providers/chats_provider.dart';
@@ -130,6 +131,7 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
         .firstOrNull;
     final isAdmin = myRole == 'owner' || myRole == 'admin';
     return Scaffold(
+      backgroundColor: AppColors.mainSurface,
       appBar: AppBar(title: const Text(AppStrings.groupInfo)),
       body: _loading
           ? const Center(child: CircularProgressIndicator())

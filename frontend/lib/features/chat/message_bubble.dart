@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 
 import '../../core/constants/app_strings.dart';
 import '../../core/theme/app_colors.dart';
+import '../../core/utils/phone_countries.dart';
 import '../../models/message.dart';
+import '../../shared/widgets/app_avatar.dart';
 import 'translated_text.dart';
 
 class MessageBubble extends StatefulWidget {
@@ -10,6 +12,12 @@ class MessageBubble extends StatefulWidget {
     required this.message,
     required this.isGroup,
     required this.showOriginalByDefault,
+    this.showSenderAvatar = true,
+    this.showSenderName = true,
+    this.fontSize = 15.0,
+    this.showTimestamps = true,
+    this.showTranslationLabels = true,
+    this.compactMode = false,
     this.onReply,
     this.onReport,
     this.onRetryTranslation,
@@ -20,6 +28,12 @@ class MessageBubble extends StatefulWidget {
   final Message message;
   final bool isGroup;
   final bool showOriginalByDefault;
+  final bool showSenderAvatar;
+  final bool showSenderName;
+  final double fontSize;
+  final bool showTimestamps;
+  final bool showTranslationLabels;
+  final bool compactMode;
   final VoidCallback? onReply;
   final VoidCallback? onReport;
   final VoidCallback? onRetryTranslation;
@@ -31,6 +45,23 @@ class MessageBubble extends StatefulWidget {
 
 class _MessageBubbleState extends State<MessageBubble> {
   late bool _showOriginal;
+
+  static const _senderPalette = <({Color bg, Color fg})>[
+    (bg: Color(0xFFFCE7DA), fg: Color(0xFF9A4618)),
+    (bg: Color(0xFFD9EFF4), fg: Color(0xFF0B7285)),
+    (bg: Color(0xFFE6E3FA), fg: Color(0xFF4F3CC9)),
+    (bg: Color(0xFFDDF3E4), fg: Color(0xFF1E7A44)),
+    (bg: Color(0xFFF9E2EE), fg: Color(0xFFA62B66)),
+  ];
+
+  ({Color bg, Color fg}) _paletteForSender(Message message) {
+    final key = message.senderId ?? message.senderName ?? message.id;
+    var hash = 0;
+    for (final unit in key.codeUnits) {
+      hash = (hash * 31 + unit) & 0x7fffffff;
+    }
+    return _senderPalette[hash % _senderPalette.length];
+  }
 
   @override
   void initState() {
@@ -72,109 +103,264 @@ class _MessageBubbleState extends State<MessageBubble> {
   Widget build(BuildContext context) {
     final message = widget.message;
     final isOutgoing = message.isOutgoing;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final bubbleColor = isOutgoing
-        ? (isDark ? AppColors.outgoingDark : AppColors.outgoingLight)
-        : (isDark ? AppColors.incomingDark : AppColors.incomingLight);
-    final labelStyle = Theme.of(context).textTheme.labelSmall;
-    return Align(
-      alignment: isOutgoing ? Alignment.centerRight : Alignment.centerLeft,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 340),
-        child: GestureDetector(
-          onLongPress: message.isDeleted
-              ? null
-              : () => _showActions(context, message),
-          child: Card(
+    final bubbleColor =
+        isOutgoing ? AppColors.outgoingLight : AppColors.incomingLight;
+    final labelStyle = Theme.of(context).textTheme.labelSmall?.copyWith(
+          color: AppColors.textSecondary,
+        );
+    final bodyStyle = Theme.of(context).textTheme.bodyMedium?.copyWith(
+          fontSize: widget.fontSize,
+          height: 1.38,
+          color: AppColors.textPrimary,
+        );
+    final senderPalette = _paletteForSender(message);
+    final showTopTail = widget.isGroup && !isOutgoing && widget.showSenderAvatar;
+
+    final radius = BorderRadius.only(
+      topLeft: Radius.circular(showTopTail ? 4 : 16),
+      topRight: const Radius.circular(16),
+      bottomLeft: Radius.circular(isOutgoing ? 16 : 16),
+      bottomRight: Radius.circular(isOutgoing ? 4 : 16),
+    );
+
+    final formattedSenderPhone =
+        PhoneCountries.formatDisplay(message.senderPhone ?? '');
+
+    final bubbleCard = ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 340),
+      child: GestureDetector(
+        onLongPress: message.isDeleted
+            ? null
+            : () => _showActions(context, message),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
             color: bubbleColor,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (widget.isGroup && !isOutgoing && message.senderName != null)
-                    Text(
-                      message.senderName!,
-                      style: Theme.of(context).textTheme.labelLarge,
-                    ),
-                  if (message.replyPreview != null)
-                    Container(
-                      margin: const EdgeInsets.only(bottom: 6),
-                      padding: const EdgeInsets.only(left: 8),
-                      decoration: BoxDecoration(
-                        border: Border(
-                          left: BorderSide(
-                            color: Theme.of(context).colorScheme.primary,
-                            width: 3,
+            borderRadius: radius,
+            border: Border.all(
+              color: isOutgoing
+                  ? AppColors.primary.withValues(alpha: 0.14)
+                  : AppColors.border,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: AppColors.textPrimary.withValues(alpha: 0.04),
+                blurRadius: 6,
+                offset: const Offset(0, 2),
+              ),
+            ],
+          ),
+          child: Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: 14,
+              vertical: widget.compactMode ? 7 : 10,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (widget.isGroup &&
+                    !isOutgoing &&
+                    widget.showSenderName &&
+                    ((message.senderName?.isNotEmpty ?? false) ||
+                        formattedSenderPhone.isNotEmpty))
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Wrap(
+                      spacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        if (message.senderName?.isNotEmpty ?? false)
+                          Text(
+                            message.senderName!,
+                            style: Theme.of(context)
+                                .textTheme
+                                .labelLarge
+                                ?.copyWith(
+                                  color: senderPalette.fg,
+                                  fontWeight: FontWeight.w700,
+                                ),
                           ),
+                        if (formattedSenderPhone.isNotEmpty)
+                          Text(
+                            formattedSenderPhone,
+                            style: Theme.of(context)
+                                .textTheme
+                                .labelSmall
+                                ?.copyWith(
+                                  color: AppColors.textSecondary,
+                                  fontSize: 11.5,
+                                ),
+                          ),
+                      ],
+                    ),
+                  ),
+                if (message.replyPreview != null)
+                  Container(
+                    margin: const EdgeInsets.only(bottom: 6),
+                    padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
+                    decoration: BoxDecoration(
+                      color: isOutgoing
+                          ? Colors.white.withValues(alpha: 0.55)
+                          : AppColors.secondarySurface,
+                      borderRadius: BorderRadius.circular(8),
+                      border: const Border(
+                        left: BorderSide(
+                          color: AppColors.primary,
+                          width: 3,
                         ),
                       ),
-                      child: Text(
-                        message.replyPreview!,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: labelStyle,
-                      ),
                     ),
-                  if (message.isDeleted)
-                    Text(AppStrings.messageDeleted, style: labelStyle)
-                  else if (isOutgoing)
-                    SelectableText(message.text)
-                  else
-                    TranslatedText(
-                      translatedText: message.text,
-                      originalText: message.originalText ?? '',
-                      sourceLanguage: message.sourceLanguage ?? '',
-                      isUncertain: message.isUncertain,
-                      hasFailed: message.hasFailed,
-                      isPending: message.isPending,
-                      onRetry: widget.onRetryTranslation,
-                      showOriginal: _showOriginal,
-                      onToggleOriginal: () =>
-                          setState(() => _showOriginal = !_showOriginal),
+                    child: Text(
+                      message.replyPreview!,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: labelStyle,
                     ),
-                  if (message.createdAt != null || isOutgoing)
-                    Align(
+                  ),
+                if (message.isDeleted)
+                  Text(AppStrings.messageDeleted, style: labelStyle)
+                else if (isOutgoing)
+                  SelectableText(message.text, style: bodyStyle)
+                else
+                  TranslatedText(
+                    translatedText: message.text,
+                    originalText: message.originalText ?? '',
+                    sourceLanguage: message.sourceLanguage ?? '',
+                    isUncertain: message.isUncertain,
+                    hasFailed: message.hasFailed,
+                    isPending: message.isPending,
+                    fontSize: widget.fontSize,
+                    showTranslationLabel: widget.showTranslationLabels,
+                    onRetry: widget.onRetryTranslation,
+                    showOriginal: _showOriginal,
+                    onToggleOriginal: () =>
+                        setState(() => _showOriginal = !_showOriginal),
+                  ),
+                if ((widget.showTimestamps && message.createdAt != null) ||
+                    isOutgoing)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Align(
                       alignment: Alignment.centerRight,
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Text(
-                            _formatMessageTime(
-                              message.createdAt ?? DateTime.now(),
+                          if (widget.showTimestamps)
+                            Text(
+                              _formatMessageTime(
+                                message.createdAt ?? DateTime.now(),
+                              ),
+                              style: labelStyle,
                             ),
-                            style: labelStyle?.copyWith(
-                              color: isDark ? Colors.white70 : Colors.black54,
-                            ),
-                          ),
                           if (isOutgoing && !message.isDeleted) ...[
-                            const SizedBox(width: 4),
+                            if (widget.showTimestamps) const SizedBox(width: 5),
                             message.status == DeliveryStatus.failed
                                 ? TextButton(
                                     onPressed: widget.onRetrySend,
                                     style: const ButtonStyle(
                                       minimumSize:
-                                          WidgetStatePropertyAll(Size(48, 48)),
+                                          WidgetStatePropertyAll(Size(48, 32)),
+                                      padding: WidgetStatePropertyAll(
+                                        EdgeInsets.zero,
+                                      ),
                                     ),
-                                    child: Text(_statusLabel(message.status)),
+                                    child: Text(
+                                      _statusLabel(message.status),
+                                      style: const TextStyle(
+                                        color: AppColors.error,
+                                      ),
+                                    ),
                                   )
                                 : Text(
                                     _statusLabel(message.status),
                                     style: labelStyle?.copyWith(
-                                      color: message.status == DeliveryStatus.read
-                                          ? const Color(0xFF34B7F1)
-                                          : null,
+                                      color:
+                                          message.status == DeliveryStatus.read
+                                              ? AppColors.primary
+                                              : AppColors.textSecondary,
+                                      fontWeight: FontWeight.w700,
                                     ),
                                   ),
                           ],
                         ],
                       ),
                     ),
-                ],
-              ),
+                  ),
+              ],
             ),
           ),
         ),
+      ),
+    );
+
+    if (widget.isGroup && !isOutgoing) {
+      return Padding(
+        padding: EdgeInsets.only(
+          top: widget.showSenderAvatar
+              ? (widget.compactMode ? 4 : 8)
+              : (widget.compactMode ? 1 : 2),
+          bottom: widget.compactMode ? 1 : 2,
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SizedBox(
+              width: 34,
+              child: widget.showSenderAvatar
+                  ? Container(
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        border: Border.all(color: Colors.white, width: 1.5),
+                        boxShadow: [
+                          BoxShadow(
+                            color: AppColors.textPrimary.withValues(alpha: 0.08),
+                            blurRadius: 4,
+                            offset: const Offset(0, 1),
+                          ),
+                        ],
+                      ),
+                      child: AppAvatar(
+                        name: message.senderName ?? '',
+                        photoPath: message.senderPhotoPath,
+                        radius: 15.5,
+                        backgroundColor: senderPalette.bg,
+                        foregroundColor: senderPalette.fg,
+                      ),
+                    )
+                  : const SizedBox.shrink(),
+            ),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (showTopTail)
+                    Transform.translate(
+                      offset: const Offset(1, 0),
+                      child: CustomPaint(
+                        size: const Size(8, 12),
+                        painter: _BubbleTailPainter(
+                          fillColor: bubbleColor,
+                          borderColor: AppColors.border,
+                        ),
+                      ),
+                    )
+                  else
+                    const SizedBox(width: 8),
+                  Flexible(child: bubbleCard),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Align(
+      alignment: isOutgoing ? Alignment.centerRight : Alignment.centerLeft,
+      child: Padding(
+        padding: EdgeInsets.symmetric(vertical: widget.compactMode ? 2 : 5),
+        child: bubbleCard,
       ),
     );
   }
@@ -188,7 +374,7 @@ class _MessageBubbleState extends State<MessageBubble> {
           children: [
             if (widget.onReply != null)
               ListTile(
-                leading: const Icon(Icons.reply),
+                leading: const Icon(Icons.reply, color: AppColors.primary),
                 title: const Text(AppStrings.reply),
                 onTap: () {
                   Navigator.pop(sheetContext);
@@ -199,7 +385,8 @@ class _MessageBubbleState extends State<MessageBubble> {
                 message.translationId != null &&
                 widget.onReport != null)
               ListTile(
-                leading: const Icon(Icons.flag_outlined),
+                leading:
+                    const Icon(Icons.flag_outlined, color: AppColors.primary),
                 title: const Text(AppStrings.reportTranslation),
                 onTap: () {
                   Navigator.pop(sheetContext);
@@ -211,4 +398,47 @@ class _MessageBubbleState extends State<MessageBubble> {
       ),
     );
   }
+}
+
+class _BubbleTailPainter extends CustomPainter {
+  const _BubbleTailPainter({
+    required this.fillColor,
+    required this.borderColor,
+  });
+
+  final Color fillColor;
+  final Color borderColor;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final path = Path()
+      ..moveTo(size.width, 0)
+      ..lineTo(0, 0)
+      ..quadraticBezierTo(size.width * 0.45, size.height * 0.4, size.width, size.height)
+      ..close();
+
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = fillColor
+        ..style = PaintingStyle.fill,
+    );
+
+    final borderPath = Path()
+      ..moveTo(size.width, 0)
+      ..lineTo(0, 0)
+      ..quadraticBezierTo(size.width * 0.45, size.height * 0.4, size.width, size.height);
+    canvas.drawPath(
+      borderPath,
+      Paint()
+        ..color = borderColor
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _BubbleTailPainter oldDelegate) =>
+      oldDelegate.fillColor != fillColor ||
+      oldDelegate.borderColor != borderColor;
 }

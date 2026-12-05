@@ -7,6 +7,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../core/constants/app_languages.dart';
 import '../models/app_settings.dart';
 import '../models/chat.dart';
+import '../models/chat_storage_info.dart';
 import '../models/contact.dart';
 import '../models/message.dart';
 import '../models/user_profile.dart';
@@ -102,16 +103,14 @@ class L2LRepository {
     return (
       UserProfile(
         name: (row['display_name'] as String?) ?? '',
-        phone: ((row['phone'] as String?) ?? '').replaceFirst('+94', ''),
+        phone: (row['phone'] as String?) ?? '',
         photoPath: row['avatar_url'] as String?,
         preferredLanguage:
             AppLanguages.byCode(row['preferred_language'] as String?),
       ),
-      AppSettings(
-        showOriginalByDefault: privacy['show_original'] as bool? ?? false,
-        messageNotifications: privacy['message_notifications'] as bool? ?? true,
-        notificationSound: privacy['notification_sound'] as bool? ?? true,
-        translatedPreview: privacy['translated_preview'] as bool? ?? true,
+      AppSettings.fromJson(
+        privacy,
+        preferredStyle: row['preferred_translation_style'] as String?,
       ),
     );
   }
@@ -119,11 +118,46 @@ class L2LRepository {
   Future<void> updateProfile({
     required String name,
     required String? languageCode,
+    String? phone,
+    String? avatarUrl,
+    bool updateAvatar = false,
   }) async {
     await _client.from('profiles').update({
       'display_name': name,
       if (languageCode != null) 'preferred_language': languageCode,
+      if (phone != null) 'phone': phone,
+      if (updateAvatar) 'avatar_url': avatarUrl,
     }).eq('id', userId!);
+    _myProfileRow = null;
+  }
+
+  /// Updates the signed-in user's phone number in Supabase and optionally records
+  /// whether they chose to share their new number with contacts.
+  Future<void> changePhoneNumber({
+    required String newPhoneE164,
+    required bool shareWithContacts,
+  }) async {
+    final uid = userId;
+    if (uid == null) {
+      throw Exception('Not signed in');
+    }
+    final row = await _myProfile(refresh: true);
+    final privacy = {
+      ...((row['privacy_settings'] as Map?)?.cast<String, dynamic>() ??
+          const <String, dynamic>{}),
+      'share_new_number': shareWithContacts,
+    };
+    await _client.from('profiles').update({
+      'phone': newPhoneE164,
+      'privacy_settings': privacy,
+    }).eq('id', uid);
+    try {
+      await _client.auth.updateUser(
+        UserAttributes(data: {'phone': newPhoneE164}),
+      );
+    } catch (_) {
+      // Metadata sync is best-effort; profiles.phone is authoritative.
+    }
     _myProfileRow = null;
   }
 
@@ -132,15 +166,161 @@ class L2LRepository {
     final privacy = {
       ...((row['privacy_settings'] as Map?)?.cast<String, dynamic>() ??
           const <String, dynamic>{}),
-      'show_original': settings.showOriginalByDefault,
-      'message_notifications': settings.messageNotifications,
-      'notification_sound': settings.notificationSound,
-      'translated_preview': settings.translatedPreview,
+      ...settings.toJson(),
     };
-    await _client
-        .from('profiles')
-        .update({'privacy_settings': privacy}).eq('id', userId!);
+    await _client.from('profiles').update({
+      'privacy_settings': privacy,
+      'preferred_translation_style': settings.translationStyle.apiValue,
+    }).eq('id', userId!);
     _myProfileRow = null;
+  }
+
+  // -------------------------------------------------------------- storage
+
+  Future<int> latestMessageSequence(String conversationId) async {
+    final rows = await _client
+        .from('messages')
+        .select('conversation_sequence')
+        .eq('conversation_id', conversationId)
+        .order('conversation_sequence', ascending: false)
+        .limit(1) as List;
+    if (rows.isEmpty) {
+      return 0;
+    }
+    return ((rows.first as Map<String, dynamic>)['conversation_sequence'] as num?)
+            ?.toInt() ??
+        0;
+  }
+
+  Future<ChatStorageInfo> fetchChatStorage(
+    Chat chat, {
+    int clearedUpToSequence = 0,
+    Set<StorageCategory> clearedCategories = const {},
+  }) async {
+    var query = _client
+        .from('messages')
+        .select(
+          'id, original_text, conversation_sequence, deleted_at, '
+          'message_translations(translated_text), '
+          'message_attachments(id, file_name, mime_type, file_size)',
+        )
+        .eq('conversation_id', chat.id)
+        .isFilter('deleted_at', null);
+    if (clearedUpToSequence > 0) {
+      query = query.gt('conversation_sequence', clearedUpToSequence);
+    }
+    final rows =
+        await query.order('conversation_sequence', ascending: false) as List;
+
+    var msgCount = 0;
+    var msgBytes = 0;
+    var imgCount = 0;
+    var imgBytes = 0;
+    var vidCount = 0;
+    var vidBytes = 0;
+    var docCount = 0;
+    var docBytes = 0;
+    var voiceCount = 0;
+    var voiceBytes = 0;
+    final items = <ChatStorageItem>[];
+
+    final clearMessages = clearedCategories.contains(StorageCategory.messages);
+    for (final dynamic r in rows) {
+      final row = r as Map<String, dynamic>;
+      final original = (row['original_text'] as String?) ?? '';
+      final translations = (row['message_translations'] as List?)
+              ?.cast<Map<String, dynamic>>() ??
+          const [];
+      var textBytes = utf8.encode(original).length + 64;
+      for (final tr in translations) {
+        final trText = (tr['translated_text'] as String?) ?? '';
+        if (trText.isNotEmpty) {
+          textBytes += utf8.encode(trText).length;
+        }
+      }
+      if (!clearMessages) {
+        msgCount += 1;
+        msgBytes += textBytes;
+        items.add(
+          ChatStorageItem(
+            id: row['id'] as String,
+            category: StorageCategory.messages,
+            title: original.length > 60
+                ? '${original.substring(0, 60)}…'
+                : original,
+            bytes: textBytes,
+          ),
+        );
+      }
+
+      final attachments = (row['message_attachments'] as List?)
+              ?.cast<Map<String, dynamic>>() ??
+          const [];
+      for (final att in attachments) {
+        final mime = ((att['mime_type'] as String?) ?? '').toLowerCase();
+        final fileName = (att['file_name'] as String?) ?? 'Attachment';
+        final size = (att['file_size'] as num?)?.toInt() ?? 0;
+        final category = _categoryForMime(mime);
+        if (clearedCategories.contains(category)) {
+          continue;
+        }
+        items.add(
+          ChatStorageItem(
+            id: att['id'] as String,
+            category: category,
+            title: fileName,
+            bytes: size,
+            subtitle: mime,
+          ),
+        );
+        switch (category) {
+          case StorageCategory.images:
+            imgCount += 1;
+            imgBytes += size;
+          case StorageCategory.videos:
+            vidCount += 1;
+            vidBytes += size;
+          case StorageCategory.voice:
+            voiceCount += 1;
+            voiceBytes += size;
+          case StorageCategory.documents:
+          case StorageCategory.messages:
+            docCount += 1;
+            docBytes += size;
+        }
+      }
+    }
+
+    return ChatStorageInfo(
+      chatId: chat.id,
+      chatName: chat.name,
+      photoPath: chat.photoPath,
+      isGroup: chat.isGroup,
+      messageCount: msgCount,
+      messageBytes: msgBytes,
+      imageCount: imgCount,
+      imageBytes: imgBytes,
+      videoCount: vidCount,
+      videoBytes: vidBytes,
+      documentCount: docCount,
+      documentBytes: docBytes,
+      voiceCount: voiceCount,
+      voiceBytes: voiceBytes,
+      items: items,
+    );
+  }
+
+  static StorageCategory _categoryForMime(String mime) {
+    if (mime.startsWith('image/')) {
+      return StorageCategory.images;
+    }
+    if (mime.startsWith('video/')) {
+      return StorageCategory.videos;
+    }
+    if (mime.startsWith('audio/')) {
+      return StorageCategory.voice;
+    }
+    return StorageCategory.documents;
   }
 
   // ------------------------------------------------------- conversations
@@ -239,7 +419,7 @@ class L2LRepository {
     var query = _client.from('messages').select(
           'id, sender_id, original_text, detected_language, conversation_sequence, '
           'created_at, deleted_at, reply_to_message_id, revision, client_message_id, '
-          'sender:profiles(display_name), '
+          'sender:profiles(display_name, phone, avatar_url), '
           'message_translations(id, message_revision, target_language, translation_style, '
           'translated_text, translation_status, ambiguity_detected), '
           'message_receipts(user_id, delivered_at, read_at)',
@@ -309,7 +489,10 @@ class L2LRepository {
                 ?.name ??
             (row['detected_language'] as String?) ??
             '',
+        senderId: row['sender_id'] as String?,
         senderName: (row['sender'] as Map?)?['display_name'] as String?,
+        senderPhone: (row['sender'] as Map?)?['phone'] as String?,
+        senderPhotoPath: (row['sender'] as Map?)?['avatar_url'] as String?,
         isUncertain: !mine && completed && (tr?['ambiguity_detected'] == true),
         hasFailed: !mine && status == 'failed',
         isPending: !mine && !completed && status != 'failed',

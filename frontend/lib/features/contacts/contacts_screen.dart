@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/constants/app_strings.dart';
 import '../../core/router/route_names.dart';
+import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text_styles.dart';
 import '../../providers/contacts_provider.dart';
 import '../../providers/backend_providers.dart';
@@ -60,6 +61,7 @@ class _ContactsScreenState extends ConsumerState<ContactsScreen> {
         .where((contact) => contact.name.toLowerCase().contains(_query.toLowerCase()))
         .toList();
     return Scaffold(
+      backgroundColor: AppColors.mainSurface,
       appBar: AppBar(
         title: const Text(AppStrings.contacts),
         actions: [

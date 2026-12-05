@@ -5,8 +5,8 @@ import 'core/constants/app_strings.dart';
 import 'core/router/app_router.dart';
 import 'core/theme/app_theme.dart';
 
-class BhashaBridgeApp extends ConsumerWidget {
-  const BhashaBridgeApp({super.key});
+class Link2LankaApp extends ConsumerWidget {
+  const Link2LankaApp({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -15,7 +15,7 @@ class BhashaBridgeApp extends ConsumerWidget {
       title: AppStrings.appName,
       theme: AppTheme.light,
       darkTheme: AppTheme.dark,
-      themeMode: ThemeMode.system,
+      themeMode: ThemeMode.light,
       routerConfig: router,
       debugShowCheckedModeBanner: false,
     );

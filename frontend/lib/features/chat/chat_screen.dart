@@ -4,6 +4,8 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/constants/app_strings.dart';
 import '../../core/router/route_names.dart';
+import '../../core/theme/app_colors.dart';
+import '../../core/utils/notification_feedback_service.dart';
 import '../../models/message.dart';
 import '../../models/voice_snippet.dart';
 import '../../providers/backend_providers.dart';
@@ -30,9 +32,22 @@ class ChatScreen extends ConsumerStatefulWidget {
 class _ChatScreenState extends ConsumerState<ChatScreen> {
   Message? _replyTo;
 
+  @override
+  void initState() {
+    super.initState();
+    Future.microtask(() {
+      if (mounted) {
+        ref.read(chatsProvider.notifier).markChatReadLocally(widget.chatId);
+      }
+    });
+  }
+
   void _sendMessage(String text) {
     final reply = _replyTo;
     setState(() => _replyTo = null);
+    NotificationFeedbackService.instance.playConversationTone(
+      ref.read(settingsProvider),
+    );
     ref.read(messagesProvider(widget.chatId).notifier).send(
           text,
           replyToId: reply?.id,
@@ -41,12 +56,25 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   }
 
   Future<void> _toggleFavourite(bool value) async {
+    ref.read(chatsProvider.notifier).setFavouriteLocally(widget.chatId, value);
     final repo = ref.read(repositoryProvider);
     if (repo == null) {
       return;
     }
-    await repo.setFavourite(widget.chatId, value);
-    await ref.read(chatsProvider.notifier).refresh();
+    try {
+      await repo.setFavourite(widget.chatId, value);
+      await ref.read(chatsProvider.notifier).refresh();
+    } catch (_) {
+      // Revert if backend call failed.
+      ref
+          .read(chatsProvider.notifier)
+          .setFavouriteLocally(widget.chatId, !value);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text(AppStrings.actionFailed)),
+        );
+      }
+    }
   }
 
   Future<void> _report(Message message) async {
@@ -123,13 +151,20 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final language =
         profile?.preferredLanguage?.nativeName ?? AppStrings.languageLabel;
     final isGroup = chat?.isGroup ?? false;
+    final headerSubtitle = isGroup
+        ? AppStrings.groupChatSubtitle
+        : '${AppStrings.languageLabel}: $language';
     final showLoadEarlier = notifier.hasMore && messages.isNotEmpty;
     final headerCount = showLoadEarlier ? 1 : 0;
+
     return Scaffold(
+      backgroundColor: AppColors.chatBackground,
       appBar: ChatAppBar(
         name: chat?.name ?? '',
+        subtitle: headerSubtitle,
         photoPath: chat?.photoPath,
         isFavourite: chat?.isFavourite ?? false,
+        isGroup: isGroup,
         onFavouriteChanged: _toggleFavourite,
         onTitleTap: isGroup
             ? () => context.push(RouteNames.groupInfo
@@ -145,7 +180,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                     icon: Icons.chat_bubble_outline,
                   )
                 : ListView.builder(
-                    padding: const EdgeInsets.all(12),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
                     itemCount: headerCount + messages.length + (isTyping ? 1 : 0),
                     itemBuilder: (context, index) {
                       if (showLoadEarlier && index == 0) {
@@ -159,11 +197,27 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                         return const TypingIndicator();
                       }
                       final message = messages[i];
+                      final previous = i > 0 ? messages[i - 1] : null;
+                      final sameSenderAsPrevious = previous != null &&
+                          !previous.isOutgoing &&
+                          !message.isOutgoing &&
+                          (message.senderId != null &&
+                                  previous.senderId != null
+                              ? message.senderId == previous.senderId
+                              : message.senderName == previous.senderName);
+                      final showSenderHeader =
+                          isGroup && !message.isOutgoing && !sameSenderAsPrevious;
                       return MessageBubble(
                         key: ValueKey(message.id),
                         message: message,
                         isGroup: isGroup,
+                        showSenderAvatar: showSenderHeader,
+                        showSenderName: showSenderHeader,
                         showOriginalByDefault: settings.showOriginalByDefault,
+                        fontSize: settings.fontSize.fontSize,
+                        showTimestamps: settings.showTimestamps,
+                        showTranslationLabels: settings.showTranslationLabels,
+                        compactMode: settings.compactMode,
                         onReply: message.status == DeliveryStatus.sending ||
                                 message.status == DeliveryStatus.failed
                             ? null
@@ -186,27 +240,32 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
             child: Text(
               AppStrings.messagesShownIn.replaceFirst('{language}', language),
-              style: Theme.of(context).textTheme.labelSmall,
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    color: AppColors.textSecondary,
+                  ),
               textAlign: TextAlign.center,
             ),
           ),
           if (_replyTo != null)
-            ListTile(
-              dense: true,
-              leading: const Icon(Icons.reply),
-              title: Text(
-                '${AppStrings.replyingTo} ${_replyTo!.isOutgoing ? '' : (_replyTo!.senderName ?? '')}'
-                    .trim(),
-              ),
-              subtitle: Text(
-                _replyTo!.originalText ?? _replyTo!.text,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-              trailing: IconButton(
-                tooltip: AppStrings.cancel,
-                onPressed: () => setState(() => _replyTo = null),
-                icon: const Icon(Icons.close),
+            Container(
+              color: AppColors.secondarySurface,
+              child: ListTile(
+                dense: true,
+                leading: const Icon(Icons.reply, color: AppColors.primary),
+                title: Text(
+                  '${AppStrings.replyingTo} ${_replyTo!.isOutgoing ? '' : (_replyTo!.senderName ?? '')}'
+                      .trim(),
+                ),
+                subtitle: Text(
+                  _replyTo!.originalText ?? _replyTo!.text,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                trailing: IconButton(
+                  tooltip: AppStrings.cancel,
+                  onPressed: () => setState(() => _replyTo = null),
+                  icon: const Icon(Icons.close),
+                ),
               ),
             ),
           VoiceSnippetPanel(

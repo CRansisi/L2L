@@ -1,8 +1,11 @@
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/constants/app_strings.dart';
+import '../../core/theme/app_colors.dart';
 import '../../core/utils/initials.dart';
 
 class AppAvatar extends StatelessWidget {
@@ -10,27 +13,75 @@ class AppAvatar extends StatelessWidget {
     required this.name,
     this.photoPath,
     this.radius = 24,
+    this.isGroup = false,
+    this.backgroundColor,
+    this.foregroundColor,
     super.key,
   });
 
   final String name;
   final String? photoPath;
   final double radius;
+  final bool isGroup;
+  final Color? backgroundColor;
+  final Color? foregroundColor;
+
+  static ImageProvider? imageProviderFor(String? path) {
+    if (path == null || path.trim().isEmpty) {
+      return null;
+    }
+    if (path.startsWith('data:')) {
+      final comma = path.indexOf(',');
+      if (comma != -1) {
+        try {
+          return MemoryImage(base64Decode(path.substring(comma + 1)));
+        } catch (_) {
+          return null;
+        }
+      }
+      return null;
+    }
+    if (kIsWeb ||
+        path.startsWith('http://') ||
+        path.startsWith('https://') ||
+        path.startsWith('blob:')) {
+      return NetworkImage(path);
+    }
+    return FileImage(File(path));
+  }
 
   @override
   Widget build(BuildContext context) {
-    final path = photoPath;
+    final provider = imageProviderFor(photoPath);
+    final bg = backgroundColor ?? AppColors.secondarySurface;
+    final fg = foregroundColor ?? AppColors.primaryDeep;
+    final initials = Initials.fromName(name);
+
     return Semantics(
       label: name.isEmpty ? AppStrings.profilePhoto : name,
-      image: path != null,
+      image: provider != null,
       child: CircleAvatar(
         radius: radius,
-        backgroundImage: path == null ? null : FileImage(File(path)),
-        child: path == null
-            ? Text(
-                Initials.fromName(name),
-                style: Theme.of(context).textTheme.titleMedium,
-              )
+        backgroundColor: bg,
+        foregroundColor: fg,
+        backgroundImage: provider,
+        child: provider == null
+            ? (isGroup
+                ? Icon(
+                    Icons.group_outlined,
+                    size: radius * 0.95,
+                    color: AppColors.primary,
+                  )
+                : initials.isEmpty
+                    ? Icon(Icons.person, size: radius * 1.05, color: fg)
+                    : Text(
+                        initials,
+                        style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                              color: fg,
+                              fontWeight: FontWeight.w700,
+                              fontSize: radius * 0.72,
+                            ),
+                      ))
             : null,
       ),
     );
