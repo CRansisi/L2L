@@ -6,9 +6,9 @@ import 'package:flutter_dotenv/flutter_dotenv.dart';
 /// Never put the service-role key, Gemini key or any other secret in the app.
 abstract final class SupabaseConfig {
   static const _defineUrl = String.fromEnvironment('SUPABASE_URL');
-  static const _defineAnonKey = String.fromEnvironment('SUPABASE_ANON_KEY');
   static const _definePublishableKey =
       String.fromEnvironment('SUPABASE_PUBLISHABLE_KEY');
+  static const _defineAnonKey = String.fromEnvironment('SUPABASE_ANON_KEY');
 
   static String _envValue(String key) {
     if (!dotenv.isInitialized) {

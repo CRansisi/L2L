@@ -8,7 +8,6 @@ import 'core/backend/supabase_config.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-
   String? envLoadError;
   try {
     await dotenv.load(fileName: '.env');

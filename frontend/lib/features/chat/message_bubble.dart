@@ -163,7 +163,7 @@ class _MessageBubbleState extends State<MessageBubble> {
                     ((message.senderName?.isNotEmpty ?? false) ||
                         formattedSenderPhone.isNotEmpty))
                   Padding(
-                    padding: const EdgeInsets.only(bottom: 4),
+                    padding: const EdgeInsets.only(bottom: 6),
                     child: Wrap(
                       spacing: 8,
                       crossAxisAlignment: WrapCrossAlignment.center,
@@ -176,7 +176,9 @@ class _MessageBubbleState extends State<MessageBubble> {
                                 .labelLarge
                                 ?.copyWith(
                                   color: senderPalette.fg,
+                                  fontSize: 13.5,
                                   fontWeight: FontWeight.w700,
+                                  letterSpacing: 0.15,
                                 ),
                           ),
                         if (formattedSenderPhone.isNotEmpty)

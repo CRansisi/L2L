@@ -145,6 +145,10 @@ abstract final class AppStrings {
   static const originalLabel = 'Original ({language})';
   static const messagesShownIn = 'Messages are shown in {language} automatically.';
   static const messageHint = 'Message';
+  static const comingSoon = 'Coming soon';
+  static const translationHistory = 'Translation history';
+  static const voiceInput = 'Voice input';
+  static const shareTranslation = 'Share translation';
   static const noResults = 'No results found.';
   static const invalidName = 'Enter your name.';
   static const invalidPhone = 'Enter a valid 9-digit phone number.';
@@ -192,6 +196,38 @@ abstract final class AppStrings {
   static const removeAdmin = 'Remove admin';
   static const removeMember = 'Remove from group';
   static const leaveGroup = 'Leave group';
+  static const exitGroup = 'Exit group';
+  static const exitGroupConfirm =
+      'Are you sure you want to leave this group? You will no longer be able to send new messages here.';
+  static const ownerExitTitle = 'Transfer ownership to exit';
+  static const ownerExitPrompt =
+      'As the group owner, choose a new owner before leaving this group.';
+  static const ownerSoleMemberNotice =
+      'You are the only member left in this group. Add another member and transfer ownership before leaving.';
+  static const transferAndExit = 'Transfer & exit';
+  static const clearChat = 'Clear chat';
+  static const clearChatConfirm =
+      'Clear messages in this conversation from your history? Other members will still see all messages.';
+  static const searchMembers = 'Search members';
+  static const searchContacts = 'Search contacts';
+  static const noMatchingMembers = 'No matching members.';
+  static const allContactsInGroup = 'All your contacts are already in this group.';
+  static const selectedCount = '{count} selected';
+  static const membersHeading = 'Members';
+  static const groupActions = 'Group options';
+  static const editGroup = 'Edit group';
+  static const groupDescription = 'Description (optional)';
+  static const viewProfile = 'View profile';
+  static const messageMember = 'Message';
+  static const removeMemberConfirm = 'Remove {name} from this group?';
+  static const leftGroupNotice =
+      'You are no longer a member of this group and cannot send messages.';
+  static const roleOwner = 'Owner';
+  static const roleAdmin = 'Admin';
+  static const roleMember = 'Member';
+  static const you = 'You';
+  static const migrationNeeded =
+      'This action requires applying the latest Supabase database migration first.';
   static const messageDeleted = 'This message was deleted.';
   static const aiNotice =
       'Messages are processed by external AI services (Google Gemini) to translate them. Link2Lanka is not end-to-end encrypted.';
@@ -200,7 +236,6 @@ abstract final class AppStrings {
   static const otpSendFailed = 'Could not send the code. Check your connection.';
   static const directChatSubtitle = 'Direct chat';
   static const groupChatSubtitle = 'Group chat';
-  static const you = 'You';
   static const noUnreadChatsTitle = 'No unread chats';
   static const noUnreadChatsSubtitle = "You're all caught up.";
   static const addToFavouritesTitle = 'Add to Favourites';

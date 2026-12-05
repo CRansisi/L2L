@@ -30,6 +30,7 @@ import 'package:bhasha_bridge/providers/filter_provider.dart';
 import 'package:bhasha_bridge/providers/profile_provider.dart';
 import 'package:bhasha_bridge/providers/settings_provider.dart';
 import 'package:bhasha_bridge/providers/storage_provider.dart';
+import 'package:bhasha_bridge/shared/widgets/app_avatar.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -156,6 +157,44 @@ void main() {
       expect(find.text(AppStrings.groups), findsOneWidget);
       expect(find.text('2'), findsOneWidget);
       expect(find.text('1'), findsNWidgets(2));
+    });
+
+    testWidgets(
+        'FilterChips wraps cleanly without horizontal clipping on narrow 320px screens',
+        (tester) async {
+      const chats = [
+        Chat(id: '1', name: 'Amaya', unreadCount: 5, isFavourite: true),
+        Chat(id: '2', name: 'Family Group', unreadCount: 3, isGroup: true),
+      ];
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            chatsProvider.overrideWith(() => _FakeChatsNotifier(chats)),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.light,
+            home: const Scaffold(
+              body: Align(
+                alignment: Alignment.topLeft,
+                child: SizedBox(width: 320, child: FilterChips()),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      for (final label in [
+        AppStrings.all,
+        AppStrings.unread,
+        AppStrings.favourites,
+        AppStrings.groups,
+      ]) {
+        final rect = tester.getRect(find.text(label));
+        expect(rect.left, greaterThanOrEqualTo(0));
+        expect(rect.right, lessThanOrEqualTo(320));
+      }
     });
 
     testWidgets('HomeScreen uses rounded-square add-chat FAB icon and 64px header',
@@ -726,6 +765,101 @@ void main() {
       final subtitleWidget = tester.widget<Text>(subtitleFinder);
       expect(subtitleWidget.maxLines, 1);
       expect(subtitleWidget.overflow, TextOverflow.ellipsis);
+    });
+
+    testWidgets(
+        'Group chat aligns consecutive messages with avatar gutter, keeps outgoing right-aligned, and hides sender headers in direct chats',
+        (tester) async {
+      const groupChat = Chat(id: 'g1', name: 'Class Friends', isGroup: true);
+      const groupMsgs = [
+        Message(
+          id: 'm1',
+          text: 'First from Priya',
+          isOutgoing: false,
+          senderId: 'u_priya',
+          senderName: 'Priya',
+          sequence: 1,
+        ),
+        Message(
+          id: 'm2',
+          text: 'Second from Priya',
+          isOutgoing: false,
+          senderId: 'u_priya',
+          senderName: 'Priya',
+          sequence: 2,
+        ),
+        Message(
+          id: 'm3',
+          text: 'My outgoing reply',
+          isOutgoing: true,
+          sequence: 3,
+        ),
+      ];
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            chatsProvider.overrideWith(() => _FakeChatsNotifier([groupChat])),
+            messagesProvider
+                .overrideWith(() => _FakeMessagesNotifier(groupMsgs)),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.light,
+            home: const ChatScreen(chatId: 'g1'),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      final firstLeft = tester.getTopLeft(find.text('First from Priya')).dx;
+      final secondLeft = tester.getTopLeft(find.text('Second from Priya')).dx;
+      expect(secondLeft, equals(firstLeft));
+
+      final outgoingCenter =
+          tester.getCenter(find.text('My outgoing reply')).dx;
+      expect(outgoingCenter, greaterThan(400));
+
+      // Direct chat must not show sender name or avatar inside message bubbles.
+      const directChat = Chat(id: 'd1', name: 'Priya', isGroup: false);
+      const directMsgs = [
+        Message(
+          id: 'dm1',
+          text: 'Hello directly',
+          isOutgoing: false,
+          senderId: 'u_priya',
+          senderName: 'Priya',
+          sequence: 1,
+        ),
+      ];
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            chatsProvider.overrideWith(() => _FakeChatsNotifier([directChat])),
+            messagesProvider
+                .overrideWith(() => _FakeMessagesNotifier(directMsgs)),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.light,
+            home: const ChatScreen(chatId: 'd1'),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(
+        find.descendant(
+          of: find.byType(MessageBubble),
+          matching: find.text('Priya'),
+        ),
+        findsNothing,
+      );
+      expect(
+        find.descendant(
+          of: find.byType(MessageBubble),
+          matching: find.byType(AppAvatar),
+        ),
+        findsNothing,
+      );
     });
 
     testWidgets(

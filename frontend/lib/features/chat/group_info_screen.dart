@@ -1,18 +1,23 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../core/constants/app_languages.dart';
 import '../../core/constants/app_strings.dart';
 import '../../core/router/route_names.dart';
 import '../../core/theme/app_colors.dart';
 import '../../data/l2l_repository.dart';
+import '../../models/contact.dart';
 import '../../providers/backend_providers.dart';
 import '../../providers/chats_provider.dart';
 import '../../providers/contacts_provider.dart';
 import '../../shared/widgets/app_avatar.dart';
+import '../../shared/widgets/empty_state.dart';
 
-/// Group administration: members list, add/remove members, promote/demote admins.
-/// Authorization is enforced server-side (RPCs + RLS); the UI only hides actions.
+/// Group administration: group header, member search/profiles, add/remove
+/// members, promote/demote admins, clear chat history, and exit group.
+/// Authorization is enforced server-side (RPCs + RLS); the UI reflects roles.
 class GroupInfoScreen extends ConsumerStatefulWidget {
   const GroupInfoScreen({required this.chatId, super.key});
 
@@ -23,8 +28,13 @@ class GroupInfoScreen extends ConsumerStatefulWidget {
 }
 
 class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
+  final _memberSearchController = TextEditingController();
   List<GroupMember> _members = const [];
+  ConversationDetails? _details;
+  String _memberQuery = '';
   bool _loading = true;
+  bool _busy = false;
+  String? _loadError;
 
   @override
   void initState() {
@@ -32,185 +42,1044 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
     _load();
   }
 
+  @override
+  void dispose() {
+    _memberSearchController.dispose();
+    super.dispose();
+  }
+
   Future<void> _load() async {
     final repo = ref.read(repositoryProvider);
     if (repo == null) {
+      if (mounted) {
+        setState(() => _loading = false);
+      }
       return;
+    }
+    if (mounted) {
+      setState(() {
+        _loading = _members.isEmpty;
+        _loadError = null;
+      });
     }
     try {
       final members = await repo.groupMembers(widget.chatId);
-      if (mounted) {
-        setState(() {
-          _members = members;
-          _loading = false;
-        });
+      ConversationDetails? details = _details;
+      try {
+        details = await repo.conversationDetails(widget.chatId);
+      } catch (_) {
+        // Fall back to chatsProvider metadata if conversationDetails fails.
       }
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _members = members;
+        _details = details;
+        _loading = false;
+      });
     } catch (_) {
       if (mounted) {
-        setState(() => _loading = false);
+        setState(() {
+          _loading = false;
+          _loadError = AppStrings.actionFailed;
+        });
       }
     }
   }
 
-  Future<void> _run(Future<void> Function(L2LRepository repo) action) async {
-    final repo = ref.read(repositoryProvider);
-    if (repo == null) {
+  String _errorMessage(Object error) {
+    if (error is PostgrestException) {
+      final text = '${error.code ?? ''} ${error.message}'.toLowerCase();
+      if (error.code == 'PGRST202' ||
+          error.code == '42883' ||
+          text.contains('clear_conversation_history') ||
+          text.contains('transfer_group_ownership')) {
+        return AppStrings.migrationNeeded;
+      }
+    }
+    return AppStrings.actionFailed;
+  }
+
+  void _showSnack(String message) {
+    if (!mounted) {
       return;
     }
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
+  }
+
+  Future<bool> _run(Future<void> Function(L2LRepository repo) action) async {
+    final repo = ref.read(repositoryProvider);
+    if (repo == null || _busy) {
+      return false;
+    }
+    setState(() => _busy = true);
     try {
       await action(repo);
       await _load();
       ref.invalidate(groupMembersProvider(widget.chatId));
       await ref.read(chatsProvider.notifier).refresh();
-    } catch (_) {
+      return true;
+    } catch (error) {
+      _showSnack(_errorMessage(error));
+      return false;
+    } finally {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text(AppStrings.actionFailed)),
-        );
+        setState(() => _busy = false);
       }
     }
   }
 
-  Future<void> _addMembers() async {
-    final existing = _members.map((m) => m.userId).toSet();
-    final candidates = ref
-        .read(contactsProvider)
-        .where((c) => !existing.contains(c.id))
-        .toList();
-    final chosen = <String>{};
+  String _roleLabel(String role) {
+    switch (role) {
+      case 'owner':
+        return AppStrings.roleOwner;
+      case 'admin':
+        return AppStrings.roleAdmin;
+      default:
+        return AppStrings.roleMember;
+    }
+  }
+
+  int _roleRank(String role) {
+    switch (role) {
+      case 'owner':
+        return 0;
+      case 'admin':
+        return 1;
+      default:
+        return 2;
+    }
+  }
+
+  List<GroupMember> _sortedFilteredMembers() {
+    final query = _memberQuery.trim().toLowerCase();
+    final filtered = _members.where((m) {
+      if (query.isEmpty) {
+        return true;
+      }
+      final role = _roleLabel(m.role).toLowerCase();
+      return m.name.toLowerCase().contains(query) || role.contains(query);
+    }).toList();
+    filtered.sort((a, b) {
+      final rankCmp = _roleRank(a.role).compareTo(_roleRank(b.role));
+      if (rankCmp != 0) {
+        return rankCmp;
+      }
+      return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+    });
+    return filtered;
+  }
+
+  Future<void> _editGroupDetails(String currentName, String? currentDesc) async {
+    final nameController = TextEditingController(text: currentName);
+    final descController = TextEditingController(text: currentDesc ?? '');
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setLocal) => AlertDialog(
-          title: const Text(AppStrings.addMembers),
-          content: SizedBox(
-            width: 320,
-            child: candidates.isEmpty
-                ? const Text(AppStrings.noContacts)
-                : ListView(
-                    shrinkWrap: true,
-                    children: [
-                      for (final c in candidates)
-                        CheckboxListTile(
-                          value: chosen.contains(c.id),
-                          title: Text(c.name),
-                          onChanged: (v) => setLocal(() {
-                            if (v ?? false) {
-                              chosen.add(c.id);
-                            } else {
-                              chosen.remove(c.id);
-                            }
-                          }),
-                        ),
-                    ],
-                  ),
+      builder: (dialogContext) => AlertDialog(
+        title: const Text(AppStrings.editGroup),
+        content: SizedBox(
+          width: 360,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: nameController,
+                maxLength: 80,
+                decoration: const InputDecoration(
+                  labelText: AppStrings.groupName,
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: descController,
+                maxLines: 3,
+                maxLength: 240,
+                decoration: const InputDecoration(
+                  labelText: AppStrings.groupDescription,
+                ),
+              ),
+            ],
           ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text(AppStrings.cancel),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: const Text(AppStrings.confirm),
-            ),
-          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text(AppStrings.cancel),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(minimumSize: const Size(64, 40)),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text(AppStrings.save),
+          ),
+        ],
+      ),
+    );
+    final nextName = nameController.text.trim();
+    final nextDesc = descController.text.trim();
+    nameController.dispose();
+    descController.dispose();
+    if ((confirmed ?? false) && nextName.isNotEmpty) {
+      await _run(
+        (repo) => repo.updateGroup(
+          conversationId: widget.chatId,
+          name: nextName,
+          description: nextDesc,
+        ),
+      );
+    }
+  }
+
+  Future<void> _addMembers() async {
+    final existingIds = _members.map((m) => m.userId).toSet();
+    final contacts = ref.read(contactsProvider);
+    if (contacts.isEmpty) {
+      await ref.read(contactsProvider.notifier).refresh();
+    }
+    if (!mounted) {
+      return;
+    }
+    final chosenIds = await showDialog<List<String>>(
+      context: context,
+      builder: (context) => _AddMembersDialog(
+        contacts: ref.read(contactsProvider),
+        existingMemberIds: existingIds,
+      ),
+    );
+    if (chosenIds != null && chosenIds.isNotEmpty) {
+      await _run((repo) => repo.groupAdd(widget.chatId, chosenIds));
+    }
+  }
+
+  Future<void> _confirmRemoveMember(GroupMember member) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text(AppStrings.removeMember),
+        content: Text(
+          AppStrings.removeMemberConfirm.replaceFirst('{name}', member.name),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text(AppStrings.cancel),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(minimumSize: const Size(64, 40)),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text(AppStrings.removeMember),
+          ),
+        ],
+      ),
+    );
+    if (confirmed ?? false) {
+      await _run((repo) => repo.groupRemove(widget.chatId, member.userId));
+    }
+  }
+
+  Future<void> _openDirectChat(String otherUserId) async {
+    final repo = ref.read(repositoryProvider);
+    if (repo == null || _busy) {
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      final conversationId = await repo.createDirect(otherUserId);
+      await ref.read(chatsProvider.notifier).refresh();
+      if (mounted) {
+        context.push(
+          RouteNames.chat.replaceFirst(':id', Uri.encodeComponent(conversationId)),
+        );
+      }
+    } catch (error) {
+      _showSnack(_errorMessage(error));
+    } finally {
+      if (mounted) {
+        setState(() => _busy = false);
+      }
+    }
+  }
+
+  void _showMemberProfile(
+    GroupMember member, {
+    required String? me,
+    required String? myRole,
+  }) {
+    final isMe = member.userId == me;
+    final canPromote = myRole == 'owner' && !isMe && member.role != 'owner';
+    final canRemove = !isMe &&
+        member.role != 'owner' &&
+        (myRole == 'owner' || (myRole == 'admin' && member.role == 'member'));
+    final languageName =
+        AppLanguages.byCode(member.preferredLanguage)?.nativeName;
+
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              AppAvatar(
+                name: member.name,
+                photoPath: member.avatarUrl,
+                radius: 36,
+              ),
+              const SizedBox(height: 12),
+              Text(
+                isMe ? '${member.name} (${AppStrings.you})' : member.name,
+                style: Theme.of(sheetContext).textTheme.titleLarge,
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                alignment: WrapAlignment.center,
+                children: [
+                  _RoleChip(
+                    label: _roleLabel(member.role),
+                    highlighted: member.role != 'member',
+                  ),
+                  if (languageName != null)
+                    Chip(
+                      label: Text(languageName),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              if (!isMe)
+                ListTile(
+                  leading: const Icon(Icons.chat_outlined),
+                  title: const Text(AppStrings.messageMember),
+                  onTap: () {
+                    Navigator.pop(sheetContext);
+                    _openDirectChat(member.userId);
+                  },
+                ),
+              if (canPromote)
+                ListTile(
+                  leading: Icon(
+                    member.role == 'admin'
+                        ? Icons.remove_moderator_outlined
+                        : Icons.admin_panel_settings_outlined,
+                  ),
+                  title: Text(
+                    member.role == 'admin'
+                        ? AppStrings.removeAdmin
+                        : AppStrings.makeAdmin,
+                  ),
+                  onTap: () {
+                    Navigator.pop(sheetContext);
+                    _run(
+                      (repo) => repo.groupSetRole(
+                        widget.chatId,
+                        member.userId,
+                        member.role == 'admin' ? 'member' : 'admin',
+                      ),
+                    );
+                  },
+                ),
+              if (canRemove)
+                ListTile(
+                  leading: Icon(
+                    Icons.person_remove_outlined,
+                    color: Theme.of(sheetContext).colorScheme.error,
+                  ),
+                  title: Text(
+                    AppStrings.removeMember,
+                    style: TextStyle(
+                      color: Theme.of(sheetContext).colorScheme.error,
+                    ),
+                  ),
+                  onTap: () {
+                    Navigator.pop(sheetContext);
+                    _confirmRemoveMember(member);
+                  },
+                ),
+            ],
+          ),
         ),
       ),
     );
-    if ((confirmed ?? false) && chosen.isNotEmpty) {
-      await _run((repo) => repo.groupAdd(widget.chatId, chosen.toList()));
+  }
+
+  Future<void> _clearChat() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text(AppStrings.clearChat),
+        content: const Text(AppStrings.clearChatConfirm),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text(AppStrings.cancel),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(minimumSize: const Size(64, 40)),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text(AppStrings.clearChat),
+          ),
+        ],
+      ),
+    );
+    if (!(confirmed ?? false) || _busy) {
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      await ref.read(chatsProvider.notifier).clearChatHistory(widget.chatId);
+      _showSnack(AppStrings.chatCleared);
+    } catch (error) {
+      _showSnack(_errorMessage(error));
+    } finally {
+      if (mounted) {
+        setState(() => _busy = false);
+      }
+    }
+  }
+
+  Future<void> _exitGroup(String? me, String? myRole) async {
+    final repo = ref.read(repositoryProvider);
+    if (repo == null || me == null || myRole == null || _busy) {
+      return;
+    }
+
+    if (myRole == 'owner') {
+      final candidates = _members.where((m) => m.userId != me).toList();
+      if (candidates.isEmpty) {
+        await showDialog<void>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            title: const Text(AppStrings.ownerExitTitle),
+            content: const Text(AppStrings.ownerSoleMemberNotice),
+            actions: [
+              FilledButton(
+                style: FilledButton.styleFrom(minimumSize: const Size(64, 40)),
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text(AppStrings.confirm),
+              ),
+            ],
+          ),
+        );
+        return;
+      }
+
+      String? selectedOwnerId = candidates.first.userId;
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => StatefulBuilder(
+          builder: (context, setLocal) => AlertDialog(
+            title: const Text(AppStrings.ownerExitTitle),
+            content: SizedBox(
+              width: 380,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(AppStrings.ownerExitPrompt),
+                  const SizedBox(height: 12),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 260),
+                    child: ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: candidates.length,
+                      itemBuilder: (context, index) {
+                        final candidate = candidates[index];
+                        final isSelected = selectedOwnerId == candidate.userId;
+                        return ListTile(
+                          leading: AppAvatar(
+                            name: candidate.name,
+                            photoPath: candidate.avatarUrl,
+                            radius: 18,
+                          ),
+                          title: Text(candidate.name),
+                          subtitle: Text(_roleLabel(candidate.role)),
+                          trailing: Icon(
+                            isSelected
+                                ? Icons.radio_button_checked
+                                : Icons.radio_button_off,
+                          ),
+                          onTap: () =>
+                              setLocal(() => selectedOwnerId = candidate.userId),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, false),
+                child: const Text(AppStrings.cancel),
+              ),
+              FilledButton(
+                style: FilledButton.styleFrom(minimumSize: const Size(64, 40)),
+                onPressed: selectedOwnerId == null
+                    ? null
+                    : () => Navigator.pop(dialogContext, true),
+                child: const Text(AppStrings.transferAndExit),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (!(confirmed ?? false) || selectedOwnerId == null) {
+        return;
+      }
+      setState(() => _busy = true);
+      try {
+        await repo.transferGroupOwnership(widget.chatId, selectedOwnerId!);
+        await repo.groupRemove(widget.chatId, me);
+        ref.invalidate(messagesProvider(widget.chatId));
+        await ref.read(chatsProvider.notifier).refresh();
+        if (mounted) {
+          context.go(RouteNames.home);
+        }
+      } catch (error) {
+        _showSnack(_errorMessage(error));
+      } finally {
+        if (mounted) {
+          setState(() => _busy = false);
+        }
+      }
+      return;
+    }
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text(AppStrings.exitGroup),
+        content: const Text(AppStrings.exitGroupConfirm),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text(AppStrings.cancel),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(minimumSize: const Size(64, 40)),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text(AppStrings.exitGroup),
+          ),
+        ],
+      ),
+    );
+    if (!(confirmed ?? false)) {
+      return;
+    }
+
+    setState(() => _busy = true);
+    try {
+      await repo.groupRemove(widget.chatId, me);
+      ref.invalidate(messagesProvider(widget.chatId));
+      await ref.read(chatsProvider.notifier).refresh();
+      if (mounted) {
+        context.go(RouteNames.home);
+      }
+    } catch (error) {
+      _showSnack(_errorMessage(error));
+    } finally {
+      if (mounted) {
+        setState(() => _busy = false);
+      }
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final me = ref.watch(repositoryProvider)?.userId;
+    final repo = ref.watch(repositoryProvider);
+    final me = repo?.userId;
+    final chats = ref.watch(chatsProvider);
+    final chat = chats.where((c) => c.id == widget.chatId).firstOrNull;
+    final groupName = _details?.name.isNotEmpty == true
+        ? _details!.name
+        : (chat?.name ?? AppStrings.groupInfo);
+    final groupDescription = _details?.description;
+    final groupAvatar = _details?.avatarUrl ?? chat?.photoPath;
+
     final myRole = _members
         .where((m) => m.userId == me)
         .map((m) => m.role)
         .firstOrNull;
     final isAdmin = myRole == 'owner' || myRole == 'admin';
+    final visibleMembers = _sortedFilteredMembers();
+    final colorScheme = Theme.of(context).colorScheme;
+
     return Scaffold(
       backgroundColor: AppColors.mainSurface,
-      appBar: AppBar(title: const Text(AppStrings.groupInfo)),
+      appBar: AppBar(
+        title: const Text(AppStrings.groupInfo),
+        actions: [
+          if (isAdmin && !_loading)
+            IconButton(
+              tooltip: AppStrings.editGroup,
+              onPressed: _busy
+                  ? null
+                  : () => _editGroupDetails(groupName, groupDescription),
+              icon: const Icon(Icons.edit_outlined),
+            ),
+        ],
+      ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
-          : ListView(
-              children: [
-                if (isAdmin)
-                  ListTile(
-                    leading: const Icon(Icons.person_add_alt_1),
-                    title: const Text(AppStrings.addMembers),
-                    onTap: _addMembers,
+          : (_loadError != null && _members.isEmpty)
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        EmptyState(
+                          message: _loadError!,
+                          icon: Icons.error_outline,
+                        ),
+                        const SizedBox(height: 12),
+                        FilledButton(
+                          style: FilledButton.styleFrom(
+                            minimumSize: const Size(120, 44),
+                          ),
+                          onPressed: _load,
+                          child: const Text(AppStrings.retry),
+                        ),
+                      ],
+                    ),
                   ),
-                for (final member in _members)
-                  ListTile(
-                    leading: AppAvatar(name: member.name),
-                    title: Text(member.userId == me
-                        ? '${member.name} (you)'
-                        : member.name),
-                    subtitle: Text(member.role),
-                    trailing: member.userId == me || member.role == 'owner'
-                        ? null
-                        : (isAdmin
-                            ? PopupMenuButton<String>(
-                                onSelected: (value) => _run((repo) {
-                                  if (value == 'remove') {
-                                    return repo.groupRemove(
-                                        widget.chatId, member.userId);
-                                  }
-                                  return repo.groupSetRole(
-                                      widget.chatId, member.userId, value);
-                                }),
-                                itemBuilder: (context) => [
-                                  if (myRole == 'owner')
-                                    PopupMenuItem(
-                                      value: member.role == 'admin'
-                                          ? 'member'
-                                          : 'admin',
-                                      child: Text(member.role == 'admin'
-                                          ? AppStrings.removeAdmin
-                                          : AppStrings.makeAdmin),
+                )
+              : Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 720),
+                    child: ListView(
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      children: [
+                        if (_busy) const LinearProgressIndicator(),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                          child: Card(
+                            child: Padding(
+                              padding: const EdgeInsets.all(20),
+                              child: Column(
+                                children: [
+                                  AppAvatar(
+                                    name: groupName,
+                                    photoPath: groupAvatar,
+                                    radius: 40,
+                                    isGroup: true,
+                                  ),
+                                  const SizedBox(height: 12),
+                                  Text(
+                                    groupName,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .headlineSmall,
+                                    textAlign: TextAlign.center,
+                                  ),
+                                  if (groupDescription != null &&
+                                      groupDescription.trim().isNotEmpty) ...[
+                                    const SizedBox(height: 6),
+                                    Text(
+                                      groupDescription.trim(),
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .bodyMedium,
+                                      textAlign: TextAlign.center,
                                     ),
-                                  if (myRole == 'owner' ||
-                                      member.role == 'member')
-                                    const PopupMenuItem(
-                                      value: 'remove',
-                                      child: Text(AppStrings.removeMember),
-                                    ),
+                                  ],
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    '${_members.length} ${_members.length == 1 ? 'member' : 'members'}',
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .bodySmall
+                                        ?.copyWith(
+                                          color: colorScheme.onSurfaceVariant,
+                                        ),
+                                  ),
                                 ],
-                              )
-                            : null),
+                              ),
+                            ),
+                          ),
+                        ),
+                        if (myRole == null && me != null)
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                            child: Card(
+                              color: colorScheme.surfaceContainerHighest,
+                              child: const Padding(
+                                padding: EdgeInsets.all(12),
+                                child: Row(
+                                  children: [
+                                    Icon(Icons.info_outline),
+                                    SizedBox(width: 12),
+                                    Expanded(
+                                      child: Text(AppStrings.leftGroupNotice),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  '${AppStrings.membersHeading} (${_members.length})',
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .titleMedium,
+                                ),
+                              ),
+                              if (isAdmin)
+                                FilledButton.tonalIcon(
+                                  style: FilledButton.styleFrom(
+                                    minimumSize: const Size(0, 40),
+                                  ),
+                                  onPressed: _busy ? null : _addMembers,
+                                  icon: const Icon(Icons.person_add_alt_1),
+                                  label: const Text(AppStrings.addMembers),
+                                ),
+                            ],
+                          ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+                          child: TextField(
+                            controller: _memberSearchController,
+                            onChanged: (value) =>
+                                setState(() => _memberQuery = value),
+                            decoration: InputDecoration(
+                              hintText: AppStrings.searchMembers,
+                              prefixIcon: const Icon(Icons.search),
+                              isDense: true,
+                              suffixIcon: _memberQuery.isEmpty
+                                  ? null
+                                  : IconButton(
+                                      tooltip: AppStrings.clearSearch,
+                                      onPressed: () {
+                                        _memberSearchController.clear();
+                                        setState(() => _memberQuery = '');
+                                      },
+                                      icon: const Icon(Icons.close),
+                                    ),
+                            ),
+                          ),
+                        ),
+                        if (visibleMembers.isEmpty)
+                          const Padding(
+                            padding: EdgeInsets.symmetric(vertical: 24),
+                            child: EmptyState(
+                              message: AppStrings.noMatchingMembers,
+                              icon: Icons.search_off,
+                            ),
+                          )
+                        else
+                          for (final member in visibleMembers)
+                            _buildMemberTile(
+                              context,
+                              member: member,
+                              me: me,
+                              myRole: myRole,
+                              isAdmin: isAdmin,
+                            ),
+                        const Divider(height: 24),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 4,
+                          ),
+                          child: Text(
+                            AppStrings.groupActions,
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                        ),
+                        ListTile(
+                          leading: Icon(
+                            Icons.cleaning_services_outlined,
+                            color: colorScheme.error,
+                          ),
+                          title: Text(
+                            AppStrings.clearChat,
+                            style: TextStyle(color: colorScheme.error),
+                          ),
+                          onTap: _busy ? null : _clearChat,
+                        ),
+                        if (myRole != null)
+                          ListTile(
+                            leading: Icon(
+                              Icons.exit_to_app,
+                              color: colorScheme.error,
+                            ),
+                            title: Text(
+                              AppStrings.exitGroup,
+                              style: TextStyle(color: colorScheme.error),
+                            ),
+                            onTap: _busy ? null : () => _exitGroup(me, myRole),
+                          ),
+                      ],
+                    ),
                   ),
-                const Divider(),
-                if (myRole != null && myRole != 'owner')
-                  ListTile(
-                    leading: const Icon(Icons.exit_to_app),
-                    title: const Text(AppStrings.leaveGroup),
-                    onTap: () async {
-                      final repo = ref.read(repositoryProvider);
-                      if (repo == null || me == null) {
-                        return;
-                      }
-                      try {
-                        await repo.groupRemove(widget.chatId, me);
-                        await ref.read(chatsProvider.notifier).refresh();
-                        if (context.mounted) {
-                          context.go(RouteNames.home);
-                        }
-                      } catch (_) {
-                        if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                                content: Text(AppStrings.actionFailed)),
-                          );
-                        }
-                      }
-                    },
+                ),
+    );
+  }
+
+  Widget _buildMemberTile(
+    BuildContext context, {
+    required GroupMember member,
+    required String? me,
+    required String? myRole,
+    required bool isAdmin,
+  }) {
+    final isMe = member.userId == me;
+    final canPromote = myRole == 'owner' && !isMe && member.role != 'owner';
+    final canRemove = !isMe &&
+        member.role != 'owner' &&
+        (myRole == 'owner' || (myRole == 'admin' && member.role == 'member'));
+    final languageName =
+        AppLanguages.byCode(member.preferredLanguage)?.nativeName;
+
+    return ListTile(
+      leading: AppAvatar(name: member.name, photoPath: member.avatarUrl),
+      title: Row(
+        children: [
+          Flexible(
+            child: Text(
+              isMe ? '${member.name} (${AppStrings.you})' : member.name,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          const SizedBox(width: 8),
+          _RoleChip(
+            label: _roleLabel(member.role),
+            highlighted: member.role != 'member',
+          ),
+        ],
+      ),
+      subtitle: languageName == null ? null : Text(languageName),
+      onTap: () => _showMemberProfile(member, me: me, myRole: myRole),
+      trailing: (!isAdmin || (!canPromote && !canRemove))
+          ? null
+          : PopupMenuButton<String>(
+              onSelected: (value) {
+                if (value == 'remove') {
+                  _confirmRemoveMember(member);
+                } else {
+                  _run(
+                    (repo) =>
+                        repo.groupSetRole(widget.chatId, member.userId, value),
+                  );
+                }
+              },
+              itemBuilder: (context) => [
+                if (canPromote)
+                  PopupMenuItem(
+                    value: member.role == 'admin' ? 'member' : 'admin',
+                    child: Text(
+                      member.role == 'admin'
+                          ? AppStrings.removeAdmin
+                          : AppStrings.makeAdmin,
+                    ),
+                  ),
+                if (canRemove)
+                  const PopupMenuItem(
+                    value: 'remove',
+                    child: Text(AppStrings.removeMember),
                   ),
               ],
             ),
+    );
+  }
+}
+
+class _RoleChip extends StatelessWidget {
+  const _RoleChip({required this.label, required this.highlighted});
+
+  final String label;
+  final bool highlighted;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      decoration: BoxDecoration(
+        color: highlighted
+            ? colorScheme.primaryContainer
+            : colorScheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Text(
+        label,
+        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+              color: highlighted
+                  ? colorScheme.onPrimaryContainer
+                  : colorScheme.onSurfaceVariant,
+            ),
+      ),
+    );
+  }
+}
+
+class _AddMembersDialog extends StatefulWidget {
+  const _AddMembersDialog({
+    required this.contacts,
+    required this.existingMemberIds,
+  });
+
+  final List<Contact> contacts;
+  final Set<String> existingMemberIds;
+
+  @override
+  State<_AddMembersDialog> createState() => _AddMembersDialogState();
+}
+
+class _AddMembersDialogState extends State<_AddMembersDialog> {
+  final _searchController = TextEditingController();
+  final Set<String> _chosen = {};
+  String _query = '';
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final candidates = widget.contacts
+        .where((c) => !widget.existingMemberIds.contains(c.id))
+        .toList();
+    final q = _query.trim().toLowerCase();
+    final filtered = q.isEmpty
+        ? candidates
+        : candidates
+            .where((c) => c.name.toLowerCase().contains(q))
+            .toList();
+    final selectedContacts =
+        candidates.where((c) => _chosen.contains(c.id)).toList();
+
+    return AlertDialog(
+      title: const Text(AppStrings.addMembers),
+      content: SizedBox(
+        width: 420,
+        height: 440,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(
+              controller: _searchController,
+              onChanged: (value) => setState(() => _query = value),
+              decoration: InputDecoration(
+                hintText: AppStrings.searchContacts,
+                prefixIcon: const Icon(Icons.search),
+                isDense: true,
+                suffixIcon: _query.isEmpty
+                    ? null
+                    : IconButton(
+                        tooltip: AppStrings.clearSearch,
+                        onPressed: () {
+                          _searchController.clear();
+                          setState(() => _query = '');
+                        },
+                        icon: const Icon(Icons.close),
+                      ),
+              ),
+            ),
+            if (selectedContacts.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Text(
+                AppStrings.selectedCount
+                    .replaceFirst('{count}', '${selectedContacts.length}'),
+                style: Theme.of(context).textTheme.labelMedium,
+              ),
+              const SizedBox(height: 6),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 96),
+                child: SingleChildScrollView(
+                  child: Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final c in selectedContacts)
+                        InputChip(
+                          avatar: AppAvatar(
+                            name: c.name,
+                            photoPath: c.photoPath,
+                            radius: 12,
+                          ),
+                          label: Text(c.name),
+                          onDeleted: () => setState(() => _chosen.remove(c.id)),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+            const SizedBox(height: 8),
+            Expanded(
+              child: candidates.isEmpty
+                  ? EmptyState(
+                      message: widget.contacts.isEmpty
+                          ? AppStrings.noContacts
+                          : AppStrings.allContactsInGroup,
+                      icon: Icons.people_outline,
+                    )
+                  : filtered.isEmpty
+                      ? const EmptyState(
+                          message: AppStrings.noResults,
+                          icon: Icons.search_off,
+                        )
+                      : ListView.builder(
+                          itemCount: filtered.length,
+                          itemBuilder: (context, index) {
+                            final c = filtered[index];
+                            final selected = _chosen.contains(c.id);
+                            return CheckboxListTile(
+                              value: selected,
+                              secondary: AppAvatar(
+                                name: c.name,
+                                photoPath: c.photoPath,
+                                radius: 18,
+                              ),
+                              title: Text(c.name),
+                              onChanged: (v) => setState(() {
+                                if (v ?? false) {
+                                  _chosen.add(c.id);
+                                } else {
+                                  _chosen.remove(c.id);
+                                }
+                              }),
+                            );
+                          },
+                        ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text(AppStrings.cancel),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(minimumSize: const Size(64, 40)),
+          onPressed: _chosen.isEmpty
+              ? null
+              : () => Navigator.pop(context, _chosen.toList()),
+          child: Text(
+            _chosen.isEmpty
+                ? AppStrings.confirm
+                : '${AppStrings.confirm} (${_chosen.length})',
+          ),
+        ),
+      ],
     );
   }
 }

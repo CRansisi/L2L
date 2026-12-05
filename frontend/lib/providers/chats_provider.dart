@@ -209,6 +209,18 @@ class ChatsNotifier extends Notifier<List<Chat>> {
       await clearChat(id);
     }
   }
+
+  /// Persists per-user chat clearing on the backend without deleting messages
+  /// for any other participant.
+  Future<void> clearChatHistory(String chatId) async {
+    final repo = ref.read(repositoryProvider);
+    if (repo == null || !repo.isSignedIn) {
+      return;
+    }
+    await repo.clearConversationHistory(chatId);
+    ref.invalidate(messagesProvider(chatId));
+    await refresh();
+  }
 }
 
 final chatsProvider =

@@ -18,11 +18,31 @@ class GroupMember {
     required this.userId,
     required this.name,
     required this.role,
+    this.avatarUrl,
+    this.preferredLanguage,
   });
 
   final String userId;
   final String name;
   final String role;
+  final String? avatarUrl;
+  final String? preferredLanguage;
+}
+
+class ConversationDetails {
+  const ConversationDetails({
+    required this.id,
+    required this.isGroup,
+    required this.name,
+    this.description,
+    this.avatarUrl,
+  });
+
+  final String id;
+  final bool isGroup;
+  final String name;
+  final String? description;
+  final String? avatarUrl;
 }
 
 /// All Supabase access lives here so screens and providers stay backend-agnostic.
@@ -365,20 +385,70 @@ class L2LRepository {
     return id as String;
   }
 
+  Future<ConversationDetails?> conversationDetails(String conversationId) async {
+    final row = await _client
+        .from('conversations')
+        .select('id, conversation_type, name, description, avatar_url')
+        .eq('id', conversationId)
+        .maybeSingle();
+    if (row == null) {
+      return null;
+    }
+    return ConversationDetails(
+      id: row['id'] as String,
+      isGroup: row['conversation_type'] == 'group',
+      name: (row['name'] as String?) ?? '',
+      description: row['description'] as String?,
+      avatarUrl: row['avatar_url'] as String?,
+    );
+  }
+
+  Future<bool> isActiveMember(String conversationId) async {
+    final uid = userId;
+    if (uid == null) {
+      return false;
+    }
+    final row = await _client
+        .from('conversation_members')
+        .select('id')
+        .eq('conversation_id', conversationId)
+        .eq('user_id', uid)
+        .isFilter('left_at', null)
+        .maybeSingle();
+    return row != null;
+  }
+
   Future<List<GroupMember>> groupMembers(String conversationId) async {
     final rows = await _client
         .from('conversation_members')
-        .select('user_id, role, profile:profiles(display_name)')
+        .select(
+          'user_id, role, profile:profiles(display_name, avatar_url, preferred_language)',
+        )
         .eq('conversation_id', conversationId)
         .isFilter('left_at', null);
-    return (rows as List)
-        .map((dynamic r) => GroupMember(
-              userId: (r as Map<String, dynamic>)['user_id'] as String,
-              name: ((r['profile'] as Map?)?['display_name'] as String?) ?? '',
-              role: r['role'] as String,
-            ))
-        .toList();
+    return (rows as List).map((dynamic r) {
+      final row = r as Map<String, dynamic>;
+      final profile = row['profile'] as Map?;
+      return GroupMember(
+        userId: row['user_id'] as String,
+        name: (profile?['display_name'] as String?) ?? '',
+        role: row['role'] as String,
+        avatarUrl: profile?['avatar_url'] as String?,
+        preferredLanguage: profile?['preferred_language'] as String?,
+      );
+    }).toList();
   }
+
+  Future<void> updateGroup({
+    required String conversationId,
+    required String name,
+    String? description,
+  }) =>
+      _client.rpc('update_group', params: {
+        'p_conversation_id': conversationId,
+        'p_name': name,
+        if (description != null) 'p_description': description,
+      });
 
   Future<void> groupAdd(String conversationId, List<String> userIds) =>
       _client.rpc('group_add_members',
@@ -394,6 +464,20 @@ class L2LRepository {
         'p_user_id': userId,
         'p_role': role,
       });
+
+  Future<void> transferGroupOwnership(
+    String conversationId,
+    String newOwnerId,
+  ) =>
+      _client.rpc('transfer_group_ownership', params: {
+        'p_conversation_id': conversationId,
+        'p_new_owner_id': newOwnerId,
+      });
+
+  Future<void> clearConversationHistory(String conversationId) => _client.rpc(
+        'clear_conversation_history',
+        params: {'p_conversation_id': conversationId},
+      );
 
   Future<void> setFavourite(String conversationId, bool value) => _client
       .from('conversation_members')
@@ -627,7 +711,11 @@ class L2LRepository {
 
   /// [onChange] fires on any relevant change and again after every (re)connect so
   /// missed messages are always re-synced from the database.
-  RealtimeChannel subscribeChat(String conversationId, void Function() onChange) {
+  RealtimeChannel subscribeChat(
+    String conversationId,
+    void Function() onChange, {
+    void Function()? onMembershipChange,
+  }) {
     final channel = _client.channel('chat:$conversationId');
     channel.onPostgresChanges(
       event: PostgresChangeEvent.all,
@@ -640,6 +728,19 @@ class L2LRepository {
       ),
       callback: (_) => onChange(),
     );
+    if (onMembershipChange != null) {
+      channel.onPostgresChanges(
+        event: PostgresChangeEvent.all,
+        schema: 'public',
+        table: 'conversation_members',
+        filter: PostgresChangeFilter(
+          type: PostgresChangeFilterType.eq,
+          column: 'conversation_id',
+          value: conversationId,
+        ),
+        callback: (_) => onMembershipChange(),
+      );
+    }
     for (final table in const ['message_translations', 'message_receipts']) {
       channel.onPostgresChanges(
         event: PostgresChangeEvent.all,
