@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../features/chat/chat_media_screen.dart';
 import '../../features/chat/chat_screen.dart';
+import '../../features/chat/contact_info_screen.dart';
 import '../../features/chat/group_info_screen.dart';
 import '../../features/contacts/contacts_screen.dart';
 import '../../features/contacts/create_group_screen.dart';
@@ -80,6 +82,18 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: RouteNames.groupInfo,
         builder: (context, state) =>
             GroupInfoScreen(chatId: state.pathParameters['id'] ?? ''),
+      ),
+      GoRoute(
+        path: RouteNames.contactInfo,
+        builder: (context, state) => ContactInfoScreen(
+          chatId: Uri.decodeComponent(state.pathParameters['id'] ?? ''),
+        ),
+      ),
+      GoRoute(
+        path: RouteNames.chatMedia,
+        builder: (context, state) => ChatMediaScreen(
+          chatId: Uri.decodeComponent(state.pathParameters['id'] ?? ''),
+        ),
       ),
       GoRoute(
         path: RouteNames.settings,

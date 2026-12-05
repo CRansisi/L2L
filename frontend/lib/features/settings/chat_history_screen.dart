@@ -187,15 +187,6 @@ class ChatHistoryScreen extends ConsumerWidget {
                 ),
                 const Divider(),
                 SwitchTile(
-                  title: AppStrings.showTranslationLabels,
-                  subtitle: AppStrings.showTranslationLabelsSubtitle,
-                  value: settings.showTranslationLabels,
-                  onChanged: (value) => notifier.update(
-                    settings.copyWith(showTranslationLabels: value),
-                  ),
-                ),
-                const Divider(),
-                SwitchTile(
                   title: AppStrings.compactLayout,
                   subtitle: AppStrings.compactLayoutSubtitle,
                   value: settings.compactMode,

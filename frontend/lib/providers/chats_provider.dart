@@ -16,15 +16,19 @@ class ChatCleanupState {
   const ChatCleanupState({
     this.clearedCutoffs = const {},
     this.clearedCategories = const {},
+    this.clearedItemIds = const {},
   });
 
   final Map<String, int> clearedCutoffs;
   final Map<String, Set<StorageCategory>> clearedCategories;
+  final Map<String, Set<String>> clearedItemIds;
 
   int cutoffFor(String chatId) => clearedCutoffs[chatId] ?? 0;
 
   Set<StorageCategory> categoriesFor(String chatId) =>
       clearedCategories[chatId] ?? const {};
+
+  Set<String> itemsFor(String chatId) => clearedItemIds[chatId] ?? const {};
 }
 
 class ChatCleanupNotifier extends Notifier<ChatCleanupState> {
@@ -37,9 +41,11 @@ class ChatCleanupNotifier extends Notifier<ChatCleanupState> {
   Future<void> _load() async {
     final cutoffs = await LocalPreferences.loadClearedCutoffs();
     final categories = await LocalPreferences.loadClearedCategories();
+    final items = await LocalPreferences.loadClearedItemIds();
     state = ChatCleanupState(
       clearedCutoffs: cutoffs,
       clearedCategories: categories,
+      clearedItemIds: items,
     );
   }
 
@@ -50,12 +56,17 @@ class ChatCleanupNotifier extends Notifier<ChatCleanupState> {
     final nextCats = Map<String, Set<StorageCategory>>.from(
       state.clearedCategories,
     )..remove(chatId);
+    final nextItems = Map<String, Set<String>>.from(
+      state.clearedItemIds,
+    )..remove(chatId);
     state = ChatCleanupState(
       clearedCutoffs: nextCutoffs,
       clearedCategories: nextCats,
+      clearedItemIds: nextItems,
     );
     await LocalPreferences.saveClearedCutoffs(nextCutoffs);
     await LocalPreferences.saveClearedCategories(nextCats);
+    await LocalPreferences.saveClearedItemIds(nextItems);
   }
 
   Future<void> addClearedCategories(
@@ -72,8 +83,26 @@ class ChatCleanupNotifier extends Notifier<ChatCleanupState> {
     state = ChatCleanupState(
       clearedCutoffs: state.clearedCutoffs,
       clearedCategories: nextCats,
+      clearedItemIds: state.clearedItemIds,
     );
     await LocalPreferences.saveClearedCategories(nextCats);
+  }
+
+  Future<void> addClearedItems(
+    String chatId,
+    Set<String> itemIds,
+  ) async {
+    if (itemIds.isEmpty) {
+      return;
+    }
+    final nextItems = Map<String, Set<String>>.from(state.clearedItemIds);
+    nextItems[chatId] = {...(nextItems[chatId] ?? const {}), ...itemIds};
+    state = ChatCleanupState(
+      clearedCutoffs: state.clearedCutoffs,
+      clearedCategories: state.clearedCategories,
+      clearedItemIds: nextItems,
+    );
+    await LocalPreferences.saveClearedItemIds(nextItems);
   }
 }
 
@@ -211,15 +240,35 @@ class ChatsNotifier extends Notifier<List<Chat>> {
   }
 
   /// Persists per-user chat clearing on the backend without deleting messages
-  /// for any other participant.
+  /// for any other participant, falling back to local cutoff if needed.
   Future<void> clearChatHistory(String chatId) async {
     final repo = ref.read(repositoryProvider);
     if (repo == null || !repo.isSignedIn) {
+      await clearChat(chatId);
       return;
     }
-    await repo.clearConversationHistory(chatId);
-    ref.invalidate(messagesProvider(chatId));
-    await refresh();
+    try {
+      await repo.clearConversationHistory(chatId);
+      _all = [
+        for (final chat in _all)
+          if (chat.id == chatId)
+            chat.copyWith(clearLastMessage: true, unreadCount: 0)
+          else
+            chat,
+      ];
+      state = _all;
+      ref.invalidate(messagesProvider(chatId));
+      await refresh();
+    } catch (error) {
+      final msg = error.toString().toLowerCase();
+      if (msg.contains('pgrst202') ||
+          msg.contains('42883') ||
+          msg.contains('clear_conversation_history')) {
+        await clearChat(chatId);
+      } else {
+        rethrow;
+      }
+    }
   }
 }
 
@@ -258,7 +307,13 @@ class MessagesNotifier extends FamilyNotifier<List<Message>, String> {
     if (repo == null || userId == null) {
       return const [];
     }
-    final channel = repo.subscribeChat(arg, _scheduleReload);
+    final channel = repo.subscribeChat(
+      arg,
+      _scheduleReload,
+      onMembershipChange: () {
+        ref.read(chatMembershipTickProvider(arg).notifier).state++;
+      },
+    );
     ref.onDispose(() {
       _debounce?.cancel();
       repo.removeChannel(channel);
@@ -438,3 +493,21 @@ final messagesProvider =
 );
 
 final typingProvider = Provider.family<bool, String>((ref, _) => false);
+
+final chatMembershipTickProvider =
+    StateProvider.family<int, String>((ref, _) => 0);
+
+final chatLanguageProvider =
+    FutureProvider.family<String?, String>((ref, chatId) async {
+  ref.watch(chatMembershipTickProvider(chatId));
+  final userId = ref.watch(sessionUserIdProvider).valueOrNull;
+  final repo = ref.watch(repositoryProvider);
+  if (repo == null || userId == null || !repo.isSignedIn) {
+    return null;
+  }
+  try {
+    return await repo.getConversationLanguage(chatId);
+  } catch (_) {
+    return null;
+  }
+});

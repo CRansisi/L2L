@@ -17,6 +17,10 @@ class ChatStorageItem {
     required this.title,
     required this.bytes,
     this.subtitle,
+    this.storagePath,
+    this.imageUrl,
+    this.mediaUrl,
+    this.createdAt,
   });
 
   final String id;
@@ -24,6 +28,12 @@ class ChatStorageItem {
   final String title;
   final int bytes;
   final String? subtitle;
+  final String? storagePath;
+  final String? imageUrl;
+  final String? mediaUrl;
+  final DateTime? createdAt;
+
+  String? get resolvedUrl => mediaUrl ?? imageUrl;
 }
 
 class ChatStorageInfo {
@@ -60,6 +70,14 @@ class ChatStorageInfo {
   final int voiceCount;
   final int voiceBytes;
   final List<ChatStorageItem> items;
+
+  List<ChatStorageItem> get imageItems =>
+      items.where((item) => item.category == StorageCategory.images).toList();
+
+  List<ChatStorageItem> get voiceItems =>
+      items.where((item) => item.category == StorageCategory.voice).toList();
+
+  int get mediaBytes => imageBytes + voiceBytes;
 
   int get totalBytes =>
       messageBytes + imageBytes + videoBytes + documentBytes + voiceBytes;
@@ -122,6 +140,47 @@ class ChatStorageInfo {
       items: items
           .where((item) => !categories.contains(item.category))
           .toList(),
+    );
+  }
+
+  ChatStorageInfo removingItemIds(Set<String> itemIds) {
+    if (itemIds.isEmpty) {
+      return this;
+    }
+    var nextImgCount = imageCount;
+    var nextImgBytes = imageBytes;
+    var nextVoiceCount = voiceCount;
+    var nextVoiceBytes = voiceBytes;
+    final remaining = <ChatStorageItem>[];
+    for (final item in items) {
+      if (itemIds.contains(item.id)) {
+        if (item.category == StorageCategory.images) {
+          nextImgCount = (nextImgCount - 1).clamp(0, imageCount);
+          nextImgBytes = (nextImgBytes - item.bytes).clamp(0, imageBytes);
+        } else if (item.category == StorageCategory.voice) {
+          nextVoiceCount = (nextVoiceCount - 1).clamp(0, voiceCount);
+          nextVoiceBytes = (nextVoiceBytes - item.bytes).clamp(0, voiceBytes);
+        }
+      } else {
+        remaining.add(item);
+      }
+    }
+    return ChatStorageInfo(
+      chatId: chatId,
+      chatName: chatName,
+      photoPath: photoPath,
+      isGroup: isGroup,
+      messageCount: messageCount,
+      messageBytes: messageBytes,
+      imageCount: nextImgCount,
+      imageBytes: nextImgBytes,
+      videoCount: videoCount,
+      videoBytes: videoBytes,
+      documentCount: documentCount,
+      documentBytes: documentBytes,
+      voiceCount: nextVoiceCount,
+      voiceBytes: nextVoiceBytes,
+      items: remaining,
     );
   }
 

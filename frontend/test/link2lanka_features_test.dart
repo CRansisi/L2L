@@ -88,6 +88,19 @@ class _FakeStorageNotifier extends StorageNotifier {
   }
 
   @override
+  Future<void> deleteItems(
+    String chatId,
+    Set<String> itemIds,
+  ) async {
+    state = state.copyWith(
+      chats: [
+        for (final info in state.chats)
+          if (info.chatId == chatId) info.removingItemIds(itemIds) else info,
+      ],
+    );
+  }
+
+  @override
   Future<void> clearChat(String chatId) async {
     state = state.copyWith(
       chats: [
@@ -590,7 +603,7 @@ void main() {
       );
 
       expect(find.text('Hello friend'), findsOneWidget);
-      expect(find.text('Translated from Sinhala'), findsOneWidget);
+      expect(find.text('Translated from Sinhala'), findsNothing);
       expect(find.text(AppStrings.showOriginal), findsOneWidget);
       expect(find.text('ආයුබෝවන් යාලුවා'), findsNothing);
 
@@ -905,7 +918,7 @@ void main() {
 
   group('Storage management', () {
     testWidgets(
-        'Clearing or deleting one chat updates total without touching others',
+        'Manage Storage shows Photos and Voice tabs, sort, and deletes selected items without touching others',
         (tester) async {
       const chat1 = ChatStorageInfo(
         chatId: 'c1',
@@ -914,6 +927,8 @@ void main() {
         messageBytes: 1024,
         imageCount: 1,
         imageBytes: 2048,
+        voiceCount: 1,
+        voiceBytes: 512,
         items: [
           ChatStorageItem(
             id: 'i1',
@@ -921,14 +936,20 @@ void main() {
             title: 'photo.jpg',
             bytes: 2048,
           ),
+          ChatStorageItem(
+            id: 'v1',
+            category: StorageCategory.voice,
+            title: 'note.m4a',
+            bytes: 512,
+          ),
         ],
       );
       const chat2 = ChatStorageInfo(
         chatId: 'c2',
         chatName: 'Group Chat',
         isGroup: true,
-        messageCount: 4,
-        messageBytes: 4096,
+        imageCount: 1,
+        imageBytes: 4096,
       );
 
       final container = ProviderContainer(
@@ -952,32 +973,36 @@ void main() {
         ),
       );
 
-      expect(find.text('Review Chat Data'), findsNothing);
-      expect(container.read(storageProvider).totalBytes, 7168);
+      expect(find.text(AppStrings.messagesLabel), findsNothing);
+      expect(find.text(AppStrings.videosLabel), findsNothing);
+      expect(find.text(AppStrings.documentsLabel), findsNothing);
+      expect(find.text('${AppStrings.usedSpace}: 3.5 KB'), findsOneWidget);
+      expect(find.text('${AppStrings.messagesLabel}: 1.0 KB'), findsOneWidget);
+      expect(find.text('${AppStrings.photosTab} (1)'), findsOneWidget);
+      expect(find.text('${AppStrings.voiceTab} (1)'), findsOneWidget);
+      expect(find.text('photo.jpg'), findsOneWidget);
 
-      await tester.ensureVisible(find.text(AppStrings.imagesLabel));
-      await tester.tap(find.text(AppStrings.imagesLabel));
+      // Select photo.jpg -> top bar shows count, Download, and Delete.
+      await tester.tap(find.text('photo.jpg'));
       await tester.pump();
-      await tester.ensureVisible(find.text(AppStrings.deleteSelected));
-      await tester.tap(find.text(AppStrings.deleteSelected));
+      expect(find.text('1 selected'), findsNWidgets(2));
+      expect(find.text(AppStrings.download), findsOneWidget);
+      expect(find.text(AppStrings.delete), findsOneWidget);
+
+      await tester.tap(find.text(AppStrings.delete));
       await tester.pumpAndSettle();
-      await tester.tap(find.text(AppStrings.deleteSelected).last);
+      await tester.tap(find.text(AppStrings.delete).last);
       await tester.pumpAndSettle();
 
       expect(container.read(storageProvider).findChat('c1')?.imageBytes, 0);
       expect(container.read(storageProvider).findChat('c1')?.messageBytes, 1024);
-      expect(container.read(storageProvider).findChat('c2')?.messageBytes, 4096);
-      expect(container.read(storageProvider).totalBytes, 5120);
+      expect(container.read(storageProvider).findChat('c1')?.voiceBytes, 512);
+      expect(container.read(storageProvider).findChat('c2')?.imageBytes, 4096);
 
-      await tester.ensureVisible(find.text(AppStrings.clearAllMessages));
-      await tester.tap(find.text(AppStrings.clearAllMessages));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text(AppStrings.clearAllMessages).last);
-      await tester.pumpAndSettle();
-
-      expect(container.read(storageProvider).findChat('c1')?.totalBytes, 0);
-      expect(container.read(storageProvider).findChat('c2')?.totalBytes, 4096);
-      expect(container.read(storageProvider).totalBytes, 4096);
+      // Switch to Voice tab and verify note.m4a is listed.
+      await tester.tap(find.text('${AppStrings.voiceTab} (1)'));
+      await tester.pump();
+      expect(find.text('note.m4a'), findsOneWidget);
     });
 
     testWidgets('StorageScreen renders total used and chat list',

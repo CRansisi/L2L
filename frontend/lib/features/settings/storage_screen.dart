@@ -93,11 +93,15 @@ class _StorageSummaryCard extends StatelessWidget {
 
   final StorageState storage;
 
+  static const _visibleCategories = [
+    StorageCategory.messages,
+    StorageCategory.images,
+    StorageCategory.voice,
+  ];
+
   static const _categoryColors = {
     StorageCategory.messages: AppColors.primary,
     StorageCategory.images: AppColors.accent,
-    StorageCategory.videos: AppColors.primaryDeep,
-    StorageCategory.documents: Color(0xFF4C8C99),
     StorageCategory.voice: Color(0xFF7CB7C2),
   };
 
@@ -156,7 +160,7 @@ class _StorageSummaryCard extends StatelessWidget {
           const SizedBox(height: 16),
           StorageUsageBar(
             segments: [
-              for (final cat in StorageCategory.values)
+              for (final cat in _visibleCategories)
                 StorageBarSegment(
                   color: _categoryColors[cat]!,
                   bytes: storage.bytesForCategory(cat),
@@ -168,8 +172,11 @@ class _StorageSummaryCard extends StatelessWidget {
           Wrap(
             spacing: 14,
             runSpacing: 6,
-            children: StorageCategory.values.map((cat) {
+            children: _visibleCategories.map((cat) {
               final bytes = storage.bytesForCategory(cat);
+              final label = cat == StorageCategory.images
+                  ? AppStrings.photosTab
+                  : cat.label;
               return Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -183,7 +190,7 @@ class _StorageSummaryCard extends StatelessWidget {
                   ),
                   const SizedBox(width: 6),
                   Text(
-                    '${cat.label}: ${ChatStorageInfo.formatBytes(bytes)}',
+                    '$label: ${ChatStorageInfo.formatBytes(bytes)}',
                     style: Theme.of(context).textTheme.labelSmall?.copyWith(
                           color: AppColors.textSecondary,
                         ),
@@ -209,15 +216,21 @@ class StorageUsageBar extends StatelessWidget {
   const StorageUsageBar({
     required this.segments,
     required this.totalBytes,
+    this.scaleTotalBytes,
     super.key,
   });
 
   final List<StorageBarSegment> segments;
   final int totalBytes;
+  final int? scaleTotalBytes;
 
   @override
   Widget build(BuildContext context) {
     final active = segments.where((s) => s.bytes > 0).toList();
+    final denom = (scaleTotalBytes != null && scaleTotalBytes! > totalBytes)
+        ? scaleTotalBytes!
+        : totalBytes;
+    final remaining = denom > totalBytes ? denom - totalBytes : 0;
     return ClipRRect(
       borderRadius: BorderRadius.circular(6),
       child: SizedBox(
@@ -230,6 +243,11 @@ class StorageUsageBar extends StatelessWidget {
                     Expanded(
                       flex: seg.bytes,
                       child: Container(color: seg.color),
+                    ),
+                  if (remaining > 0)
+                    Expanded(
+                      flex: remaining,
+                      child: Container(color: AppColors.primaryBackground),
                     ),
                 ],
               ),

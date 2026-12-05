@@ -116,6 +116,13 @@ class _FakeRepo implements L2LRepository {
   }
 
   @override
+  Future<DirectBlockStatus> getDirectBlockStatus(String conversationId) async =>
+      const DirectBlockStatus();
+
+  @override
+  Future<String?> getConversationLanguage(String conversationId) async => null;
+
+  @override
   Future<List<Chat>> listConversations() async => [
         Chat(
           id: details.id,

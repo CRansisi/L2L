@@ -80,42 +80,22 @@ class TranslatedText extends StatelessWidget {
               ),
               child: const Text(AppStrings.retry),
             ),
-        ] else if ((showTranslationLabel && sourceLanguage.isNotEmpty) ||
-            originalText.isNotEmpty) ...[
+        ] else if (originalText.isNotEmpty) ...[
           const SizedBox(height: 6),
-          Wrap(
-            spacing: 8,
-            runSpacing: 2,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              if (showTranslationLabel && sourceLanguage.isNotEmpty)
-                Text(
-                  AppStrings.translatedFrom.replaceFirst(
-                    '{language}',
-                    sourceLanguage,
+          GestureDetector(
+            onTap: onToggleOriginal,
+            child: Text(
+              showOriginal
+                  ? AppStrings.hideOriginal
+                  : AppStrings.showOriginal,
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    color: AppColors.primaryDeep,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w500,
+                    decoration: TextDecoration.underline,
+                    decorationColor: AppColors.primaryDeep,
                   ),
-                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                        color: AppColors.textSecondary,
-                        fontSize: 12,
-                      ),
-                ),
-              if (originalText.isNotEmpty)
-                GestureDetector(
-                  onTap: onToggleOriginal,
-                  child: Text(
-                    showOriginal
-                        ? AppStrings.hideOriginal
-                        : AppStrings.showOriginal,
-                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                          color: AppColors.primaryDeep,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w500,
-                          decoration: TextDecoration.underline,
-                          decorationColor: AppColors.primaryDeep,
-                        ),
-                  ),
-                ),
-            ],
+            ),
           ),
         ],
         if (canShowOriginal) ...[

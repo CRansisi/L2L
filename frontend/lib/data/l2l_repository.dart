@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../core/constants/app_languages.dart';
+import '../core/utils/local_preferences.dart';
 import '../models/app_settings.dart';
 import '../models/chat.dart';
 import '../models/chat_storage_info.dart';
@@ -43,6 +44,82 @@ class ConversationDetails {
   final String name;
   final String? description;
   final String? avatarUrl;
+}
+
+class DirectContactInfo {
+  const DirectContactInfo({
+    required this.conversationId,
+    required this.userId,
+    required this.name,
+    required this.profileName,
+    this.phone,
+    this.profilePhone,
+    this.avatarUrl,
+    this.preferredLanguage,
+    this.customName,
+    this.customPhone,
+    this.blockedByMe = false,
+    this.blockedByOther = false,
+  });
+
+  final String conversationId;
+  final String userId;
+  final String name;
+  final String profileName;
+  final String? phone;
+  final String? profilePhone;
+  final String? avatarUrl;
+  final String? preferredLanguage;
+  final String? customName;
+  final String? customPhone;
+  final bool blockedByMe;
+  final bool blockedByOther;
+
+  bool get isBlocked => blockedByMe || blockedByOther;
+}
+
+class CommonGroup {
+  const CommonGroup({
+    required this.id,
+    required this.name,
+    this.avatarUrl,
+    this.memberCount = 0,
+    this.memberNames,
+  });
+
+  final String id;
+  final String name;
+  final String? avatarUrl;
+  final int memberCount;
+  final String? memberNames;
+}
+
+class DirectBlockStatus {
+  const DirectBlockStatus({
+    this.otherUserId,
+    this.blockedByMe = false,
+    this.blockedByOther = false,
+  });
+
+  final String? otherUserId;
+  final bool blockedByMe;
+  final bool blockedByOther;
+
+  bool get isBlocked => blockedByMe || blockedByOther;
+}
+
+class ChatLinkItem {
+  const ChatLinkItem({
+    required this.messageId,
+    required this.url,
+    required this.messageText,
+    this.createdAt,
+  });
+
+  final String messageId;
+  final String url;
+  final String messageText;
+  final DateTime? createdAt;
 }
 
 /// All Supabase access lives here so screens and providers stay backend-agnostic.
@@ -216,13 +293,14 @@ class L2LRepository {
     Chat chat, {
     int clearedUpToSequence = 0,
     Set<StorageCategory> clearedCategories = const {},
+    Set<String> clearedItemIds = const {},
   }) async {
     var query = _client
         .from('messages')
         .select(
-          'id, original_text, conversation_sequence, deleted_at, '
+          'id, original_text, conversation_sequence, created_at, deleted_at, '
           'message_translations(translated_text), '
-          'message_attachments(id, file_name, mime_type, file_size)',
+          'message_attachments(id, storage_path, file_name, mime_type, file_size, created_at)',
         )
         .eq('conversation_id', chat.id)
         .isFilter('deleted_at', null);
@@ -248,6 +326,7 @@ class L2LRepository {
     for (final dynamic r in rows) {
       final row = r as Map<String, dynamic>;
       final original = (row['original_text'] as String?) ?? '';
+      final msgCreatedAt = DateTime.tryParse(row['created_at'] as String? ?? '');
       final translations = (row['message_translations'] as List?)
               ?.cast<Map<String, dynamic>>() ??
           const [];
@@ -269,6 +348,7 @@ class L2LRepository {
                 ? '${original.substring(0, 60)}…'
                 : original,
             bytes: textBytes,
+            createdAt: msgCreatedAt,
           ),
         );
       }
@@ -277,20 +357,39 @@ class L2LRepository {
               ?.cast<Map<String, dynamic>>() ??
           const [];
       for (final att in attachments) {
+        final attId = att['id'] as String;
+        if (clearedItemIds.contains(attId)) {
+          continue;
+        }
         final mime = ((att['mime_type'] as String?) ?? '').toLowerCase();
         final fileName = (att['file_name'] as String?) ?? 'Attachment';
+        final storagePath = att['storage_path'] as String?;
+        final createdAt =
+            DateTime.tryParse(att['created_at'] as String? ?? '') ??
+                msgCreatedAt;
         final size = (att['file_size'] as num?)?.toInt() ?? 0;
         final category = _categoryForMime(mime);
         if (clearedCategories.contains(category)) {
           continue;
         }
+        String? resolvedUrl;
+        if ((category == StorageCategory.images ||
+                category == StorageCategory.voice) &&
+            storagePath != null &&
+            storagePath.isNotEmpty) {
+          resolvedUrl = await _resolveAttachmentUrl(storagePath);
+        }
         items.add(
           ChatStorageItem(
-            id: att['id'] as String,
+            id: attId,
             category: category,
             title: fileName,
             bytes: size,
             subtitle: mime,
+            storagePath: storagePath,
+            imageUrl: category == StorageCategory.images ? resolvedUrl : null,
+            mediaUrl: resolvedUrl,
+            createdAt: createdAt,
           ),
         );
         switch (category) {
@@ -330,6 +429,73 @@ class L2LRepository {
     );
   }
 
+  static final _linkPattern = RegExp(
+    r'((?:https?:\/\/|www\.)[^\s<>()]+)',
+    caseSensitive: false,
+  );
+
+  Future<List<ChatLinkItem>> fetchChatLinks(
+    String conversationId, {
+    int clearedUpToSequence = 0,
+    bool hideMessages = false,
+  }) async {
+    if (hideMessages) {
+      return const [];
+    }
+    var query = _client
+        .from('messages')
+        .select('id, original_text, created_at, conversation_sequence, deleted_at')
+        .eq('conversation_id', conversationId)
+        .isFilter('deleted_at', null);
+    if (clearedUpToSequence > 0) {
+      query = query.gt('conversation_sequence', clearedUpToSequence);
+    }
+    final rows =
+        await query.order('conversation_sequence', ascending: false) as List;
+    final links = <ChatLinkItem>[];
+    for (final dynamic r in rows) {
+      final row = r as Map<String, dynamic>;
+      final text = (row['original_text'] as String?) ?? '';
+      if (text.isEmpty) {
+        continue;
+      }
+      final createdAt = DateTime.tryParse(row['created_at'] as String? ?? '');
+      for (final match in _linkPattern.allMatches(text)) {
+        final rawUrl = match.group(1);
+        if (rawUrl != null && rawUrl.isNotEmpty) {
+          links.add(
+            ChatLinkItem(
+              messageId: row['id'] as String,
+              url: rawUrl,
+              messageText: text,
+              createdAt: createdAt,
+            ),
+          );
+        }
+      }
+    }
+    return links;
+  }
+
+  Future<String?> _resolveAttachmentUrl(String storagePath) async {
+    final trimmed = storagePath.trim();
+    if (trimmed.isEmpty) {
+      return null;
+    }
+    if (trimmed.startsWith('http://') ||
+        trimmed.startsWith('https://') ||
+        trimmed.startsWith('data:')) {
+      return trimmed;
+    }
+    try {
+      return await _client.storage
+          .from('attachments')
+          .createSignedUrl(trimmed, 3600);
+    } catch (_) {
+      return null;
+    }
+  }
+
   static StorageCategory _categoryForMime(String mime) {
     if (mime.startsWith('image/')) {
       return StorageCategory.images;
@@ -345,18 +511,75 @@ class L2LRepository {
 
   // ------------------------------------------------------- conversations
 
+  Future<Map<String, ({String name, String phone})>> _savedContactsMap() async {
+    final uid = userId;
+    if (uid == null) {
+      return const {};
+    }
+    final result = <String, ({String name, String phone})>{};
+    try {
+      final local = await LocalPreferences.loadSavedContacts(uid);
+      result.addAll(local);
+    } catch (_) {}
+    try {
+      final me = await _myProfile();
+      final privacy =
+          (me['privacy_settings'] as Map?)?.cast<String, dynamic>() ??
+              const <String, dynamic>{};
+      final saved =
+          (privacy['saved_contacts'] as Map?)?.cast<String, dynamic>() ??
+              const <String, dynamic>{};
+      saved.forEach((contactId, raw) {
+        final entry = (raw as Map?)?.cast<String, dynamic>();
+        if (entry != null) {
+          final name = ((entry['name'] as String?) ?? '').trim();
+          final phone = ((entry['phone'] as String?) ?? '').trim();
+          if (name.isNotEmpty || phone.isNotEmpty) {
+            result[contactId] = (name: name, phone: phone);
+          }
+        }
+      });
+    } catch (_) {}
+    return result;
+  }
+
+  static bool _isMissingDbObject(Object error) {
+    if (error is! PostgrestException) {
+      return false;
+    }
+    final msg = '${error.code ?? ''} ${error.message}'.toLowerCase();
+    return error.code == 'PGRST202' ||
+        error.code == 'PGRST205' ||
+        error.code == '42883' ||
+        error.code == '42P01' ||
+        msg.contains('does not exist') ||
+        msg.contains('could not find the function') ||
+        msg.contains('could not find the table');
+  }
+
   Future<List<Chat>> listConversations() async {
     final rows = await _client.rpc('list_conversations') as List;
+    final overrides = await _savedContactsMap();
     return rows.map((dynamic r) {
       final row = r as Map<String, dynamic>;
+      final isGroup = row['conversation_type'] == 'group';
+      final otherUserId = row['other_user_id'] as String?;
+      final override = !isGroup && otherUserId != null
+          ? overrides[otherUserId]
+          : null;
+      final serverName = (row['name'] as String?) ?? '';
+      final resolvedName =
+          (override != null && override.name.isNotEmpty)
+              ? override.name
+              : serverName;
       return Chat(
         id: row['id'] as String,
-        name: (row['name'] as String?) ?? '',
+        name: resolvedName,
         photoPath: row['avatar_url'] as String?,
         lastMessage: row['last_message_text'] as String?,
         unreadCount: (row['unread_count'] as num?)?.toInt() ?? 0,
         isFavourite: row['is_favourite'] as bool? ?? false,
-        isGroup: row['conversation_type'] == 'group',
+        isGroup: isGroup,
       );
     }).toList();
   }
@@ -364,13 +587,20 @@ class L2LRepository {
   Future<List<Contact>> searchUsers([String query = '']) async {
     final rows = await _client
         .rpc('search_users', params: {'p_query': query, 'p_limit': 100}) as List;
-    return rows
-        .map((dynamic r) => Contact(
-              id: (r as Map<String, dynamic>)['id'] as String,
-              name: (r['display_name'] as String?) ?? '',
-              photoPath: r['avatar_url'] as String?,
-            ))
-        .toList();
+    final overrides = await _savedContactsMap();
+    return rows.map((dynamic r) {
+      final row = r as Map<String, dynamic>;
+      final id = row['id'] as String;
+      final override = overrides[id];
+      final name = (override != null && override.name.isNotEmpty)
+          ? override.name
+          : ((row['display_name'] as String?) ?? '');
+      return Contact(
+        id: id,
+        name: name,
+        photoPath: row['avatar_url'] as String?,
+      );
+    }).toList();
   }
 
   Future<String> createDirect(String otherUserId) async {
@@ -486,6 +716,477 @@ class L2LRepository {
       .eq('user_id', userId!)
       .isFilter('left_at', null);
 
+  // --------------------------------------------------- direct contact info
+
+  Future<DirectContactInfo?> fetchDirectContactInfo(
+    String conversationId,
+  ) async {
+    final uid = userId;
+    if (uid == null) {
+      return null;
+    }
+
+    try {
+      final rows = await _client.rpc(
+        'get_direct_contact_info',
+        params: {'p_conversation_id': conversationId},
+      ) as List;
+      if (rows.isNotEmpty) {
+        final row = rows.first as Map<String, dynamic>;
+        final contactId = row['user_id'] as String;
+        final profileName = (row['display_name'] as String?) ?? '';
+        final profilePhone = row['phone'] as String?;
+        final customName = (row['custom_name'] as String?)?.trim();
+        final customPhone = (row['custom_phone'] as String?)?.trim();
+        final overrides = await _savedContactsMap();
+        final localOverride = overrides[contactId];
+        final resolvedCustomName = (customName != null && customName.isNotEmpty)
+            ? customName
+            : (localOverride != null && localOverride.name.isNotEmpty
+                ? localOverride.name
+                : null);
+        final resolvedCustomPhone =
+            (customPhone != null && customPhone.isNotEmpty)
+                ? customPhone
+                : (localOverride != null && localOverride.phone.isNotEmpty
+                    ? localOverride.phone
+                    : null);
+        return DirectContactInfo(
+          conversationId: conversationId,
+          userId: contactId,
+          name: resolvedCustomName ?? profileName,
+          profileName: profileName,
+          phone: resolvedCustomPhone ?? profilePhone,
+          profilePhone: profilePhone,
+          avatarUrl: row['avatar_url'] as String?,
+          preferredLanguage: row['preferred_language'] as String?,
+          customName: resolvedCustomName,
+          customPhone: resolvedCustomPhone,
+          blockedByMe: row['blocked_by_me'] as bool? ?? false,
+          blockedByOther: row['blocked_by_other'] as bool? ?? false,
+        );
+      }
+    } catch (error) {
+      if (!_isMissingDbObject(error)) {
+        rethrow;
+      }
+    }
+
+    // Fallback when migration RPC is not yet deployed on the remote DB.
+    final memberRows = await _client
+        .from('conversation_members')
+        .select(
+          'user_id, profile:profiles(display_name, phone, avatar_url, preferred_language, privacy_settings)',
+        )
+        .eq('conversation_id', conversationId)
+        .neq('user_id', uid)
+        .limit(1) as List;
+
+    if (memberRows.isEmpty) {
+      return null;
+    }
+
+    final row = memberRows.first as Map<String, dynamic>;
+    final contactId = row['user_id'] as String;
+    final profile = (row['profile'] as Map?)?.cast<String, dynamic>() ??
+        const <String, dynamic>{};
+    final profileName = (profile['display_name'] as String?) ?? '';
+    final profilePhone = profile['phone'] as String?;
+    final overrides = await _savedContactsMap();
+    final override = overrides[contactId];
+    final customName =
+        override != null && override.name.isNotEmpty ? override.name : null;
+    final customPhone =
+        override != null && override.phone.isNotEmpty ? override.phone : null;
+
+    final myProfile = await _myProfile(refresh: true);
+    final myBlocked = _blockedIdsFromPrivacy(myProfile['privacy_settings']);
+    final localBlocked = await LocalPreferences.loadBlockedUsers(uid);
+    final peerBlocked = _blockedIdsFromPrivacy(profile['privacy_settings']);
+
+    var blockedByMe = myBlocked.contains(contactId) || localBlocked.contains(contactId);
+    var blockedByOther = peerBlocked.contains(uid);
+
+    // Also inspect blocked_users table directly if it exists.
+    try {
+      final blocks = await _client
+          .from('blocked_users')
+          .select('blocker_id, blocked_id')
+          .or('and(blocker_id.eq.$uid,blocked_id.eq.$contactId),and(blocker_id.eq.$contactId,blocked_id.eq.$uid)') as List;
+      for (final dynamic b in blocks) {
+        final bm = b as Map<String, dynamic>;
+        if (bm['blocker_id'] == uid && bm['blocked_id'] == contactId) {
+          blockedByMe = true;
+        } else if (bm['blocker_id'] == contactId && bm['blocked_id'] == uid) {
+          blockedByOther = true;
+        }
+      }
+    } catch (_) {}
+
+    return DirectContactInfo(
+      conversationId: conversationId,
+      userId: contactId,
+      name: customName ?? profileName,
+      profileName: profileName,
+      phone: customPhone ?? profilePhone,
+      profilePhone: profilePhone,
+      avatarUrl: profile['avatar_url'] as String?,
+      preferredLanguage: profile['preferred_language'] as String?,
+      customName: customName,
+      customPhone: customPhone,
+      blockedByMe: blockedByMe,
+      blockedByOther: blockedByOther,
+    );
+  }
+
+  static Set<String> _blockedIdsFromPrivacy(dynamic rawPrivacy) {
+    final privacy = (rawPrivacy as Map?)?.cast<String, dynamic>() ??
+        const <String, dynamic>{};
+    final list = privacy['blocked_users'];
+    if (list is List) {
+      return list.whereType<String>().toSet();
+    }
+    return const {};
+  }
+
+  Future<DirectBlockStatus> getDirectBlockStatus(String conversationId) async {
+    final uid = userId;
+    if (uid == null) {
+      return const DirectBlockStatus();
+    }
+    final conv = await conversationDetails(conversationId);
+    if (conv == null || conv.isGroup) {
+      return const DirectBlockStatus();
+    }
+    final info = await fetchDirectContactInfo(conversationId);
+    if (info == null) {
+      return const DirectBlockStatus();
+    }
+    return DirectBlockStatus(
+      otherUserId: info.userId,
+      blockedByMe: info.blockedByMe,
+      blockedByOther: info.blockedByOther,
+    );
+  }
+
+  Future<void> saveContactOverride({
+    required String contactUserId,
+    required String name,
+    required String phone,
+  }) async {
+    final uid = userId;
+    if (uid == null) {
+      throw Exception('Not signed in');
+    }
+    final cleanName = name.trim();
+    final cleanPhone = phone.trim();
+    if (cleanName.isEmpty) {
+      throw Exception('Contact name cannot be empty');
+    }
+
+    await LocalPreferences.saveSavedContact(
+      uid,
+      contactUserId: contactUserId,
+      name: cleanName,
+      phone: cleanPhone,
+    );
+
+    var savedToTable = false;
+    try {
+      await _client.rpc('upsert_user_contact', params: {
+        'p_contact_user_id': contactUserId,
+        'p_custom_name': cleanName,
+        'p_custom_phone': cleanPhone.isEmpty ? null : cleanPhone,
+      });
+      savedToTable = true;
+    } catch (error) {
+      if (!_isMissingDbObject(error)) {
+        rethrow;
+      }
+    }
+
+    if (!savedToTable) {
+      final row = await _myProfile(refresh: true);
+      final privacy =
+          Map<String, dynamic>.from(
+            (row['privacy_settings'] as Map?)?.cast<String, dynamic>() ??
+                const <String, dynamic>{},
+          );
+      final saved = Map<String, dynamic>.from(
+        (privacy['saved_contacts'] as Map?)?.cast<String, dynamic>() ??
+            const <String, dynamic>{},
+      );
+      saved[contactUserId] = {
+        'name': cleanName,
+        'phone': cleanPhone,
+      };
+      privacy['saved_contacts'] = saved;
+      await _client
+          .from('profiles')
+          .update({'privacy_settings': privacy}).eq('id', uid);
+      _myProfileRow = null;
+    }
+  }
+
+  Future<void> blockUser(String targetUserId) async {
+    final uid = userId;
+    if (uid == null) {
+      throw Exception('Not signed in');
+    }
+
+    final local = await LocalPreferences.loadBlockedUsers(uid);
+    local.add(targetUserId);
+    await LocalPreferences.saveBlockedUsers(uid, local);
+
+    var persistedInTable = false;
+    try {
+      await _client.rpc(
+        'block_user',
+        params: {'p_target_user_id': targetUserId},
+      );
+      persistedInTable = true;
+    } catch (error) {
+      if (!_isMissingDbObject(error)) {
+        rethrow;
+      }
+    }
+
+    if (!persistedInTable) {
+      final row = await _myProfile(refresh: true);
+      final privacy = Map<String, dynamic>.from(
+        (row['privacy_settings'] as Map?)?.cast<String, dynamic>() ??
+            const <String, dynamic>{},
+      );
+      final blocked = _blockedIdsFromPrivacy(privacy).toSet()..add(targetUserId);
+      privacy['blocked_users'] = blocked.toList();
+      await _client
+          .from('profiles')
+          .update({'privacy_settings': privacy}).eq('id', uid);
+      _myProfileRow = null;
+    }
+  }
+
+  Future<void> unblockUser(String targetUserId) async {
+    final uid = userId;
+    if (uid == null) {
+      throw Exception('Not signed in');
+    }
+
+    final local = await LocalPreferences.loadBlockedUsers(uid);
+    local.remove(targetUserId);
+    await LocalPreferences.saveBlockedUsers(uid, local);
+
+    var persistedInTable = false;
+    try {
+      await _client.rpc(
+        'unblock_user',
+        params: {'p_target_user_id': targetUserId},
+      );
+      persistedInTable = true;
+    } catch (error) {
+      if (!_isMissingDbObject(error)) {
+        rethrow;
+      }
+    }
+
+    if (!persistedInTable) {
+      final row = await _myProfile(refresh: true);
+      final privacy = Map<String, dynamic>.from(
+        (row['privacy_settings'] as Map?)?.cast<String, dynamic>() ??
+            const <String, dynamic>{},
+      );
+      final blocked = _blockedIdsFromPrivacy(privacy).toSet()
+        ..remove(targetUserId);
+      privacy['blocked_users'] = blocked.toList();
+      await _client
+          .from('profiles')
+          .update({'privacy_settings': privacy}).eq('id', uid);
+      _myProfileRow = null;
+    }
+  }
+
+  Future<List<CommonGroup>> groupsInCommon(String otherUserId) async {
+    final uid = userId;
+    if (uid == null) {
+      return const [];
+    }
+    try {
+      final rows = await _client.rpc(
+        'groups_in_common',
+        params: {'p_other_user_id': otherUserId},
+      ) as List;
+      return rows.map((dynamic r) {
+        final row = r as Map<String, dynamic>;
+        return CommonGroup(
+          id: row['id'] as String,
+          name: (row['name'] as String?) ?? '',
+          avatarUrl: row['avatar_url'] as String?,
+          memberCount: (row['member_count'] as num?)?.toInt() ?? 0,
+          memberNames: row['member_names'] as String?,
+        );
+      }).toList();
+    } catch (error) {
+      if (!_isMissingDbObject(error)) {
+        rethrow;
+      }
+    }
+
+    // Fallback using existing conversation_members RLS.
+    final myMemberships = await _client
+        .from('conversation_members')
+        .select('conversation_id, conversation:conversations(id, conversation_type, name, avatar_url)')
+        .eq('user_id', uid)
+        .isFilter('left_at', null) as List;
+
+    final myGroupConvs = <String, Map<String, dynamic>>{};
+    for (final dynamic r in myMemberships) {
+      final row = r as Map<String, dynamic>;
+      final conv = (row['conversation'] as Map?)?.cast<String, dynamic>();
+      if (conv != null && conv['conversation_type'] == 'group') {
+        myGroupConvs[conv['id'] as String] = conv;
+      }
+    }
+    if (myGroupConvs.isEmpty) {
+      return const [];
+    }
+
+    final sharedMembers = await _client
+        .from('conversation_members')
+        .select('conversation_id, user_id, profile:profiles(display_name)')
+        .inFilter('conversation_id', myGroupConvs.keys.toList())
+        .isFilter('left_at', null) as List;
+
+    final membersByConv = <String, List<({String userId, String name})>>{};
+    for (final dynamic r in sharedMembers) {
+      final row = r as Map<String, dynamic>;
+      final cid = row['conversation_id'] as String;
+      final mUid = row['user_id'] as String;
+      final mName =
+          ((row['profile'] as Map?)?['display_name'] as String?) ?? '';
+      membersByConv.putIfAbsent(cid, () => []).add((userId: mUid, name: mName));
+    }
+
+    final groups = <CommonGroup>[];
+    myGroupConvs.forEach((cid, conv) {
+      final members = membersByConv[cid] ?? const [];
+      if (members.any((m) => m.userId == otherUserId)) {
+        final otherNames = members
+            .where((m) => m.userId != uid && m.name.trim().isNotEmpty)
+            .map((m) => m.name.trim())
+            .toList()
+          ..sort();
+        groups.add(
+          CommonGroup(
+            id: cid,
+            name: (conv['name'] as String?) ?? '',
+            avatarUrl: conv['avatar_url'] as String?,
+            memberCount: members.length,
+            memberNames: otherNames.isEmpty ? null : otherNames.join(', '),
+          ),
+        );
+      }
+    });
+    return groups;
+  }
+
+  // ------------------------------------------------ per-chat translation language
+
+  Future<String?> getConversationLanguage(String conversationId) async {
+    final uid = userId;
+    if (uid == null) {
+      return null;
+    }
+
+    try {
+      final row = await _client
+          .from('conversation_members')
+          .select('preferred_language')
+          .eq('conversation_id', conversationId)
+          .eq('user_id', uid)
+          .isFilter('left_at', null)
+          .maybeSingle();
+      final dbLang = (row?['preferred_language'] as String?)?.trim();
+      if (dbLang != null && dbLang.isNotEmpty) {
+        return dbLang;
+      }
+    } catch (_) {
+      // Column may not exist yet on remote DB; check privacy_settings & local prefs.
+    }
+
+    try {
+      final me = await _myProfile();
+      final privacy =
+          (me['privacy_settings'] as Map?)?.cast<String, dynamic>() ??
+              const <String, dynamic>{};
+      final chatLangs =
+          (privacy['chat_languages'] as Map?)?.cast<String, dynamic>() ??
+              const <String, dynamic>{};
+      final raw = (chatLangs[conversationId] as String?)?.trim();
+      if (raw != null && raw.isNotEmpty) {
+        return raw;
+      }
+    } catch (_) {}
+
+    try {
+      final local = await LocalPreferences.loadChatLanguages(uid);
+      final raw = local[conversationId]?.trim();
+      if (raw != null && raw.isNotEmpty) {
+        return raw;
+      }
+    } catch (_) {}
+
+    return null;
+  }
+
+  Future<void> setConversationLanguage(
+    String conversationId,
+    String? languageCode,
+  ) async {
+    final uid = userId;
+    if (uid == null) {
+      throw Exception('Not signed in');
+    }
+    final clean = (languageCode ?? '').trim();
+    final effective = clean.isEmpty ? null : clean;
+
+    await LocalPreferences.saveChatLanguage(uid, conversationId, effective);
+
+    var savedToColumn = false;
+    try {
+      await _client.rpc('set_conversation_language', params: {
+        'p_conversation_id': conversationId,
+        'p_language': effective,
+      });
+      savedToColumn = true;
+    } catch (error) {
+      if (!_isMissingDbObject(error)) {
+        rethrow;
+      }
+    }
+
+    if (!savedToColumn) {
+      final row = await _myProfile(refresh: true);
+      final privacy = Map<String, dynamic>.from(
+        (row['privacy_settings'] as Map?)?.cast<String, dynamic>() ??
+            const <String, dynamic>{},
+      );
+      final chatLangs = Map<String, dynamic>.from(
+        (privacy['chat_languages'] as Map?)?.cast<String, dynamic>() ??
+            const <String, dynamic>{},
+      );
+      if (effective == null) {
+        chatLangs.remove(conversationId);
+      } else {
+        chatLangs[conversationId] = effective;
+      }
+      privacy['chat_languages'] = chatLangs;
+      await _client
+          .from('profiles')
+          .update({'privacy_settings': privacy}).eq('id', uid);
+      _myProfileRow = null;
+    }
+  }
+
   // -------------------------------------------------------------- messages
 
   static const pageSize = 40;
@@ -498,7 +1199,8 @@ class L2LRepository {
     int limit = pageSize,
   }) async {
     final me = await _myProfile();
-    final lang = me['preferred_language'] as String;
+    final chatOverrideLang = await getConversationLanguage(conversationId);
+    final lang = chatOverrideLang ?? (me['preferred_language'] as String);
     final style = me['preferred_translation_style'] as String;
     var query = _client.from('messages').select(
           'id, sender_id, original_text, detected_language, conversation_sequence, '
@@ -617,6 +1319,10 @@ class L2LRepository {
     required String text,
     String? replyToId,
   }) async {
+    final blockStatus = await getDirectBlockStatus(conversationId);
+    if (blockStatus.isBlocked) {
+      throw Exception('conversation_blocked');
+    }
     await _client.functions.invoke('send-message', body: {
       'conversation_id': conversationId,
       'client_message_id': clientMessageId,
@@ -632,8 +1338,59 @@ class L2LRepository {
   Future<void> markDelivered(String conversationId) =>
       _client.rpc('mark_delivered', params: {'p_conversation_id': conversationId});
 
-  Future<void> ensureTranslations(String conversationId) => _client.rpc(
-      'ensure_translations', params: {'p_conversation_id': conversationId});
+  Future<void> ensureTranslations(String conversationId) async {
+    final uid = userId;
+    if (uid == null) {
+      return;
+    }
+    final me = await _myProfile();
+    final globalLang = me['preferred_language'] as String;
+    final chatLang = await getConversationLanguage(conversationId);
+    if (chatLang == null || chatLang == globalLang) {
+      await _client.rpc(
+        'ensure_translations',
+        params: {'p_conversation_id': conversationId},
+      );
+      return;
+    }
+
+    // Check if conversation_members.preferred_language migration is already active.
+    var hasMemberColumn = false;
+    try {
+      await _client
+          .from('conversation_members')
+          .select('preferred_language')
+          .eq('conversation_id', conversationId)
+          .eq('user_id', uid)
+          .limit(1);
+      hasMemberColumn = true;
+    } catch (_) {}
+
+    if (hasMemberColumn) {
+      await _client.rpc(
+        'ensure_translations',
+        params: {'p_conversation_id': conversationId},
+      );
+      return;
+    }
+
+    // Fallback when migration isn't deployed yet: temporarily set profile
+    // language to enqueue jobs for this chat's target language, then restore.
+    await _client
+        .from('profiles')
+        .update({'preferred_language': chatLang}).eq('id', uid);
+    try {
+      await _client.rpc(
+        'ensure_translations',
+        params: {'p_conversation_id': conversationId},
+      );
+    } finally {
+      await _client
+          .from('profiles')
+          .update({'preferred_language': globalLang}).eq('id', uid);
+      _myProfileRow = null;
+    }
+  }
 
   /// Asks the server to drain the durable queue. Safe to call any time.
   Future<void> kickTranslations() async {
@@ -741,12 +1498,22 @@ class L2LRepository {
         callback: (_) => onMembershipChange(),
       );
     }
-    for (final table in const ['message_translations', 'message_receipts']) {
+    for (final table in const [
+      'message_translations',
+      'message_receipts',
+      'profiles',
+      'blocked_users',
+    ]) {
       channel.onPostgresChanges(
         event: PostgresChangeEvent.all,
         schema: 'public',
         table: table,
-        callback: (_) => onChange(),
+        callback: (_) {
+          onChange();
+          if (table == 'profiles' || table == 'blocked_users') {
+            onMembershipChange?.call();
+          }
+        },
       );
     }
     channel.subscribe((status, [error]) {

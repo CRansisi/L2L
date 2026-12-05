@@ -84,6 +84,7 @@ class StorageNotifier extends Notifier<StorageState> {
             chat,
             clearedUpToSequence: cleanup.cutoffFor(chat.id),
             clearedCategories: cleanup.categoriesFor(chat.id),
+            clearedItemIds: cleanup.itemsFor(chat.id),
           ),
         ),
       );
@@ -119,6 +120,27 @@ class StorageNotifier extends Notifier<StorageState> {
         for (final info in state.chats)
           if (info.chatId == chatId)
             info.clearingCategories(categories)
+          else
+            info,
+      ],
+    );
+    await refresh();
+  }
+
+  /// Deletes specific selected media items (photos / voice messages) for a chat.
+  Future<void> deleteItems(
+    String chatId,
+    Set<String> itemIds,
+  ) async {
+    if (itemIds.isEmpty) {
+      return;
+    }
+    await ref.read(chatCleanupProvider.notifier).addClearedItems(chatId, itemIds);
+    state = state.copyWith(
+      chats: [
+        for (final info in state.chats)
+          if (info.chatId == chatId)
+            info.removingItemIds(itemIds)
           else
             info,
       ],

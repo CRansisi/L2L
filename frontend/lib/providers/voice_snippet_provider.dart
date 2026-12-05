@@ -148,8 +148,15 @@ class VoiceSnippetNotifier extends AutoDisposeNotifier<VoiceSnippetState> {
         return;
       }
 
-      final targetLanguage =
+      var targetLanguage =
           ref.read(profileProvider)?.preferredLanguage?.code ?? 'en';
+      if (_conversationId != null && _conversationId!.isNotEmpty) {
+        final chatOverride =
+            await repo.getConversationLanguage(_conversationId!);
+        if (chatOverride != null && chatOverride.isNotEmpty) {
+          targetLanguage = chatOverride;
+        }
+      }
       final result = await repo.transcribeVoice(
         audioBytes: bytes,
         mimeType: _currentMimeType,

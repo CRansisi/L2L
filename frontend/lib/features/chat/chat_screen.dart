@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/constants/app_languages.dart';
 import '../../core/constants/app_strings.dart';
 import '../../core/router/route_names.dart';
 import '../../core/theme/app_colors.dart';
@@ -34,6 +35,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   Message? _replyTo;
   bool _isActiveMember = true;
   ConversationDetails? _details;
+  DirectBlockStatus _blockStatus = const DirectBlockStatus();
+  bool _unblocking = false;
 
   @override
   void initState() {
@@ -55,14 +58,19 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       final results = await Future.wait([
         repo.isActiveMember(widget.chatId),
         repo.conversationDetails(widget.chatId),
+        repo.getDirectBlockStatus(widget.chatId),
       ]);
       if (!mounted) {
         return;
       }
+      final active = results[0] as bool;
+      final details = results[1] as ConversationDetails?;
+      final blockStatus = results[2] as DirectBlockStatus;
       setState(() {
-        _isActiveMember = results[0] as bool;
-        _details = results[1] as ConversationDetails?;
-        if (!_isActiveMember) {
+        _isActiveMember = active;
+        _details = details;
+        _blockStatus = blockStatus;
+        if (!_isActiveMember || _blockStatus.isBlocked) {
           _replyTo = null;
         }
       });
@@ -72,7 +80,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   }
 
   void _sendMessage(String text) {
-    if (!_isActiveMember) {
+    if (!_isActiveMember || _blockStatus.isBlocked) {
       return;
     }
     final reply = _replyTo;
@@ -85,6 +93,30 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           replyToId: reply?.id,
           replyPreview: reply?.originalText ?? reply?.text,
         );
+  }
+
+  Future<void> _unblockContact() async {
+    final repo = ref.read(repositoryProvider);
+    final otherUserId = _blockStatus.otherUserId;
+    if (repo == null || otherUserId == null || _unblocking) {
+      return;
+    }
+    setState(() => _unblocking = true);
+    try {
+      await repo.unblockUser(otherUserId);
+      ref.read(chatMembershipTickProvider(widget.chatId).notifier).state++;
+      await _syncConversationState();
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text(AppStrings.actionFailed)),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _unblocking = false);
+      }
+    }
   }
 
   Future<void> _toggleFavourite(bool value) async {
@@ -180,8 +212,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final messages = ref.watch(messagesProvider(widget.chatId));
     final settings = ref.watch(settingsProvider);
     final isTyping = ref.watch(typingProvider(widget.chatId));
-    final language =
-        profile?.preferredLanguage?.nativeName ?? AppStrings.languageLabel;
+    final chatOverrideLangCode =
+        ref.watch(chatLanguageProvider(widget.chatId)).valueOrNull;
+    final effectiveLanguage = AppLanguages.byCode(chatOverrideLangCode) ??
+        profile?.preferredLanguage;
+    final language = effectiveLanguage?.nativeName ?? AppStrings.languageLabel;
     final isGroup = chat?.isGroup ?? _details?.isGroup ?? false;
     final chatName = chat?.name ?? _details?.name ?? '';
     final chatPhoto = chat?.photoPath ?? _details?.avatarUrl;
@@ -201,6 +236,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final showLoadEarlier = notifier.hasMore && messages.isNotEmpty;
     final headerCount = showLoadEarlier ? 1 : 0;
     ref.listen(chatsProvider, (_, _) => _syncConversationState());
+    ref.listen(
+      chatMembershipTickProvider(widget.chatId),
+      (_, _) => _syncConversationState(),
+    );
 
     return Scaffold(
       backgroundColor: AppColors.chatBackground,
@@ -211,13 +250,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         isFavourite: chat?.isFavourite ?? false,
         isGroup: isGroup,
         onFavouriteChanged: _toggleFavourite,
-        onTitleTap: isGroup
-            ? () async {
-                await context.push(RouteNames.groupInfo
-                    .replaceFirst(':id', Uri.encodeComponent(widget.chatId)));
-                await _syncConversationState();
-              }
-            : null,
+        onTitleTap: () async {
+          final target = isGroup ? RouteNames.groupInfo : RouteNames.contactInfo;
+          await context.push(
+            target.replaceFirst(':id', Uri.encodeComponent(widget.chatId)),
+          );
+          await _syncConversationState();
+        },
       ),
       body: Column(
         children: [
@@ -268,6 +307,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                         showTranslationLabels: settings.showTranslationLabels,
                         compactMode: settings.compactMode,
                         onReply: !_isActiveMember ||
+                                _blockStatus.isBlocked ||
                                 message.status == DeliveryStatus.sending ||
                                 message.status == DeliveryStatus.failed
                             ? null
@@ -296,7 +336,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               textAlign: TextAlign.center,
             ),
           ),
-          if (_replyTo != null && _isActiveMember)
+          if (_replyTo != null && _isActiveMember && !_blockStatus.isBlocked)
             Container(
               color: AppColors.secondarySurface,
               child: ListTile(
@@ -330,6 +370,45 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                   AppStrings.leftGroupNotice,
                   textAlign: TextAlign.center,
                   style: Theme.of(context).textTheme.bodyMedium,
+                ),
+              ),
+            )
+          else if (!isGroup && _blockStatus.isBlocked)
+            SafeArea(
+              top: false,
+              child: Container(
+                width: double.infinity,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                color: AppColors.secondarySurface,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    const Icon(
+                      Icons.block,
+                      size: 18,
+                      color: AppColors.textSecondary,
+                    ),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        _blockStatus.blockedByMe
+                            ? AppStrings.youBlockedContact
+                            : AppStrings.blockedByOtherNotice,
+                        textAlign: TextAlign.center,
+                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                              color: AppColors.textSecondary,
+                            ),
+                      ),
+                    ),
+                    if (_blockStatus.blockedByMe) ...[
+                      const SizedBox(width: 10),
+                      TextButton(
+                        onPressed: _unblocking ? null : _unblockContact,
+                        child: const Text(AppStrings.unblock),
+                      ),
+                    ],
+                  ],
                 ),
               ),
             )
