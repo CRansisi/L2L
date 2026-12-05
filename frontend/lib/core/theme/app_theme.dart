@@ -46,6 +46,7 @@ abstract final class AppTheme {
       visualDensity: VisualDensity.standard,
       materialTapTargetSize: MaterialTapTargetSize.padded,
       appBarTheme: AppBarTheme(
+        toolbarHeight: 64,
         backgroundColor: isDark ? AppColors.darkSurface : AppColors.primary,
         foregroundColor: Colors.white,
         elevation: 0,
@@ -55,7 +56,7 @@ abstract final class AppTheme {
         actionsIconTheme: const IconThemeData(color: Colors.white),
         titleTextStyle: textTheme.titleLarge?.copyWith(
           color: Colors.white,
-          fontSize: 20,
+          fontSize: 21,
           fontWeight: FontWeight.w600,
         ),
       ),
@@ -63,7 +64,7 @@ abstract final class AppTheme {
         backgroundColor: AppColors.primary,
         foregroundColor: Colors.white,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(18),
         ),
       ),
       inputDecorationTheme: InputDecorationTheme(

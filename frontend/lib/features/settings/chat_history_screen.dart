@@ -63,16 +63,99 @@ class ChatHistoryScreen extends ConsumerWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                for (var i = 0; i < MessageFontSize.values.length; i++) ...[
-                  if (i > 0) const SizedBox(height: 10),
-                  _FontSizeOptionCard(
-                    option: MessageFontSize.values[i],
-                    selected: settings.fontSize == MessageFontSize.values[i],
-                    onTap: () => notifier.update(
-                      settings.copyWith(fontSize: MessageFontSize.values[i]),
-                    ),
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    if (constraints.maxWidth >= 360) {
+                      return Row(
+                        children: [
+                          for (var i = 0;
+                              i < MessageFontSize.values.length;
+                              i++) ...[
+                            if (i > 0) const SizedBox(width: 8),
+                            Expanded(
+                              child: _FontSizeButton(
+                                option: MessageFontSize.values[i],
+                                selected: settings.fontSize ==
+                                    MessageFontSize.values[i],
+                                onTap: () => notifier.update(
+                                  settings.copyWith(
+                                    fontSize: MessageFontSize.values[i],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      );
+                    }
+                    return Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: MessageFontSize.values.map((size) {
+                        return _FontSizeButton(
+                          option: size,
+                          selected: settings.fontSize == size,
+                          onTap: () =>
+                              notifier.update(settings.copyWith(fontSize: size)),
+                        );
+                      }).toList(),
+                    );
+                  },
+                ),
+                const SizedBox(height: 14),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: AppColors.chatBackground,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: AppColors.border),
                   ),
-                ],
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 8,
+                          ),
+                          decoration: BoxDecoration(
+                            color: AppColors.incomingLight,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: AppColors.border),
+                          ),
+                          child: Text(
+                            'Ayubowan! How are you today?',
+                            style: TextStyle(
+                              fontSize: settings.fontSize.fontSize,
+                              color: AppColors.textPrimary,
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 8,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppColors.outgoingLight,
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Text(
+                          'Doing great, thank you!',
+                          style: TextStyle(
+                            fontSize: settings.fontSize.fontSize,
+                            color: AppColors.textPrimary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ],
             ),
           ),
@@ -155,8 +238,8 @@ class ChatHistoryScreen extends ConsumerWidget {
   }
 }
 
-class _FontSizeOptionCard extends StatelessWidget {
-  const _FontSizeOptionCard({
+class _FontSizeButton extends StatelessWidget {
+  const _FontSizeButton({
     required this.option,
     required this.selected,
     required this.onTap,
@@ -169,65 +252,27 @@ class _FontSizeOptionCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: selected ? AppColors.secondarySurface : AppColors.mainSurface,
+      color: selected ? AppColors.primary : AppColors.secondarySurface,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(12),
         side: BorderSide(
           color: selected ? AppColors.primary : AppColors.border,
-          width: selected ? 2 : 1,
         ),
       ),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-          child: Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Text(
-                          option.label,
-                          style:
-                              Theme.of(context).textTheme.titleSmall?.copyWith(
-                                    color: selected
-                                        ? AppColors.primaryDeep
-                                        : AppColors.textPrimary,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                        ),
-                        const SizedBox(width: 8),
-                        Text(
-                          '${option.fontSize.toStringAsFixed(option.fontSize == option.fontSize.roundToDouble() ? 0 : 1)} pt',
-                          style:
-                              Theme.of(context).textTheme.labelSmall?.copyWith(
-                                    color: AppColors.textSecondary,
-                                  ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      AppStrings.fontSizePreviewSample,
-                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                            fontSize: option.fontSize,
-                            color: AppColors.textPrimary,
-                          ),
-                    ),
-                  ],
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+          child: Text(
+            option.label,
+            textAlign: TextAlign.center,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                  color: selected ? Colors.white : AppColors.textPrimary,
+                  fontWeight: FontWeight.w600,
                 ),
-              ),
-              const SizedBox(width: 12),
-              Icon(
-                selected ? Icons.check_circle : Icons.radio_button_unchecked,
-                color: selected ? AppColors.primary : AppColors.textSecondary,
-                size: 22,
-              ),
-            ],
           ),
         ),
       ),

@@ -6,6 +6,7 @@ import '../../core/constants/app_strings.dart';
 import '../../core/router/route_names.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/utils/notification_feedback_service.dart';
+import '../../data/l2l_repository.dart';
 import '../../models/message.dart';
 import '../../models/voice_snippet.dart';
 import '../../providers/backend_providers.dart';
@@ -151,8 +152,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final language =
         profile?.preferredLanguage?.nativeName ?? AppStrings.languageLabel;
     final isGroup = chat?.isGroup ?? false;
+    final currentUserId = ref.watch(sessionUserIdProvider).valueOrNull;
+    final groupMembers = isGroup
+        ? (ref.watch(groupMembersProvider(widget.chatId)).valueOrNull ??
+            const <GroupMember>[])
+        : const <GroupMember>[];
     final headerSubtitle = isGroup
-        ? AppStrings.groupChatSubtitle
+        ? _buildGroupHeaderSubtitle(
+            members: groupMembers,
+            messages: messages,
+            currentUserId: currentUserId,
+            currentUserName: profile?.name,
+          )
         : '${AppStrings.languageLabel}: $language';
     final showLoadEarlier = notifier.hasMore && messages.isNotEmpty;
     final headerCount = showLoadEarlier ? 1 : 0;
@@ -290,4 +301,55 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       ),
     );
   }
+}
+
+String _buildGroupHeaderSubtitle({
+  required List<GroupMember> members,
+  required List<Message> messages,
+  required String? currentUserId,
+  required String? currentUserName,
+}) {
+  final names = <String>[];
+  var includesYou = false;
+  if (members.isNotEmpty) {
+    for (final member in members) {
+      if (currentUserId != null && member.userId == currentUserId) {
+        includesYou = true;
+        continue;
+      }
+      final trimmed = member.name.trim();
+      if (trimmed.isNotEmpty && !names.contains(trimmed)) {
+        names.add(trimmed);
+      }
+    }
+    names.sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    if (includesYou) {
+      names.add(AppStrings.you);
+    }
+  } else if (messages.isNotEmpty) {
+    final seenKeys = <String>{};
+    for (final msg in messages) {
+      if (msg.isOutgoing) {
+        includesYou = true;
+        continue;
+      }
+      final label = (msg.senderName ?? msg.senderPhone ?? '').trim();
+      final key = msg.senderId ?? label;
+      if (label.isNotEmpty && seenKeys.add(key) && !names.contains(label)) {
+        names.add(label);
+      }
+    }
+    if (includesYou ||
+        (currentUserName != null && currentUserName.trim().isNotEmpty)) {
+      names.add(AppStrings.you);
+    }
+  }
+  if (names.isEmpty) {
+    return AppStrings.groupChatSubtitle;
+  }
+  const maxListed = 25;
+  if (names.length > maxListed) {
+    return '${names.take(maxListed).join(', ')}, ...';
+  }
+  return names.join(', ');
 }

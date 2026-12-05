@@ -1,6 +1,12 @@
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 import '../../core/constants/app_strings.dart';
 import '../../core/router/route_names.dart';
@@ -29,6 +35,7 @@ class EditProfileScreen extends ConsumerStatefulWidget {
 class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
   final _formKey = GlobalKey<FormState>();
   final _nameController = TextEditingController();
+  final _picker = ImagePicker();
 
   String? _photoPath;
   AppLanguage? _language;
@@ -85,20 +92,157 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
     if (capturedDataUri == null || !mounted) {
       return;
     }
-    setState(() => _photoPath = capturedDataUri);
+    await _applyAndPersistPhoto(capturedDataUri);
+  }
+
+  Future<void> _pickFromGallery() async {
+    if (!kIsWeb) {
+      try {
+        final status = await Permission.photos.request();
+        if (!status.isGranted && !status.isLimited) {
+          if (!mounted) {
+            return;
+          }
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: const Text(AppStrings.galleryPermissionDenied),
+              action: status.isPermanentlyDenied
+                  ? SnackBarAction(
+                      label: AppStrings.openSettings,
+                      textColor: Colors.white,
+                      onPressed: openAppSettings,
+                    )
+                  : null,
+            ),
+          );
+          return;
+        }
+      } on PlatformException {
+        // Proceed to system photo picker.
+      } on UnimplementedError {
+        // Proceed on platforms without permission_handler support.
+      }
+    }
+
+    try {
+      final photo = await _picker.pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 512,
+        maxHeight: 512,
+        imageQuality: 82,
+      );
+      if (photo == null || !mounted) {
+        return;
+      }
+      final bytes = await photo.readAsBytes();
+      final lower = photo.name.toLowerCase();
+      final mime = lower.endsWith('.png') ? 'image/png' : 'image/jpeg';
+      await _applyAndPersistPhoto('data:$mime;base64,${base64Encode(bytes)}');
+    } on PlatformException {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text(AppStrings.photoError)),
+        );
+      }
+    }
+  }
+
+  Future<void> _deletePhoto() async {
+    await _applyAndPersistPhoto(null);
+  }
+
+  Future<void> _applyAndPersistPhoto(String? nextPhotoPath) async {
+    if (!mounted) {
+      return;
+    }
+    setState(() => _photoPath = nextPhotoPath);
 
     final current = ref.read(profileProvider) ?? const UserProfile();
-    ref.read(profileProvider.notifier).updateProfile(
-          UserProfile(
-            name: current.name.isNotEmpty
-                ? current.name
-                : _nameController.text.trim(),
-            phone: current.phone,
-            photoPath: capturedDataUri,
-            preferredLanguage: current.preferredLanguage ?? _language,
-            contactsAccess: current.contactsAccess,
-          ),
+    final updated = UserProfile(
+      name: current.name.isNotEmpty
+          ? current.name
+          : _nameController.text.trim(),
+      phone: current.phone,
+      photoPath: nextPhotoPath,
+      preferredLanguage: current.preferredLanguage ?? _language,
+      contactsAccess: current.contactsAccess,
+    );
+    ref.read(profileProvider.notifier).updateProfile(updated);
+
+    final repo = ref.read(repositoryProvider);
+    if (repo != null && repo.isSignedIn && nextPhotoPath == null) {
+      try {
+        await repo.updateProfile(
+          name: updated.name,
+          languageCode: updated.preferredLanguage?.code,
+          avatarUrl: null,
+          updateAvatar: true,
         );
+      } catch (_) {}
+    }
+  }
+
+  void _showPhotoOptions() {
+    showModalBottomSheet<void>(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(height: 8),
+            Container(
+              width: 36,
+              height: 4,
+              decoration: BoxDecoration(
+                color: AppColors.border,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+            const SizedBox(height: 8),
+            ListTile(
+              leading: const Icon(
+                Icons.camera_alt_outlined,
+                color: AppColors.primary,
+              ),
+              title: const Text(AppStrings.camera),
+              onTap: () {
+                Navigator.pop(sheetContext);
+                _openCamera();
+              },
+            ),
+            ListTile(
+              leading: const Icon(
+                Icons.photo_library_outlined,
+                color: AppColors.primary,
+              ),
+              title: const Text(AppStrings.gallery),
+              onTap: () {
+                Navigator.pop(sheetContext);
+                _pickFromGallery();
+              },
+            ),
+            ListTile(
+              leading: const Icon(
+                Icons.delete_outline,
+                color: AppColors.error,
+              ),
+              title: const Text(
+                AppStrings.deletePhoto,
+                style: TextStyle(color: AppColors.error),
+              ),
+              onTap: () {
+                Navigator.pop(sheetContext);
+                _deletePhoto();
+              },
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
   }
 
   Future<void> _save() async {
@@ -219,7 +363,7 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
                   children: [
                     Center(
                       child: GestureDetector(
-                        onTap: _openCamera,
+                        onTap: _showPhotoOptions,
                         child: Stack(
                           clipBehavior: Clip.none,
                           children: [
@@ -233,7 +377,7 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
                               bottom: -2,
                               child: Semantics(
                                 button: true,
-                                label: AppStrings.takePhoto,
+                                label: AppStrings.profilePhoto,
                                 child: Material(
                                   color: AppColors.primary,
                                   shape: const CircleBorder(
@@ -243,7 +387,7 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
                                     ),
                                   ),
                                   child: InkWell(
-                                    onTap: _openCamera,
+                                    onTap: _showPhotoOptions,
                                     customBorder: const CircleBorder(),
                                     child: const Padding(
                                       padding: EdgeInsets.all(8),

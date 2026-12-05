@@ -214,6 +214,20 @@ class ChatsNotifier extends Notifier<List<Chat>> {
 final chatsProvider =
     NotifierProvider<ChatsNotifier, List<Chat>>(ChatsNotifier.new);
 
+final groupMembersProvider =
+    FutureProvider.family<List<GroupMember>, String>((ref, chatId) async {
+  final userId = ref.watch(sessionUserIdProvider).valueOrNull;
+  final repo = ref.watch(repositoryProvider);
+  if (repo == null || userId == null || !repo.isSignedIn) {
+    return const [];
+  }
+  try {
+    return await repo.groupMembers(chatId);
+  } catch (_) {
+    return const [];
+  }
+});
+
 class MessagesNotifier extends FamilyNotifier<List<Message>, String> {
   Timer? _debounce;
   final Map<String, Message> _outbox = {};
