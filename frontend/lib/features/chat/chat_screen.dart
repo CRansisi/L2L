@@ -32,10 +32,13 @@ class ChatScreen extends ConsumerStatefulWidget {
 
 class _ChatScreenState extends ConsumerState<ChatScreen> {
   Message? _replyTo;
+  bool _isActiveMember = true;
+  ConversationDetails? _details;
 
   @override
   void initState() {
     super.initState();
+    _syncConversationState();
     Future.microtask(() {
       if (mounted) {
         ref.read(chatsProvider.notifier).markChatReadLocally(widget.chatId);
@@ -43,7 +46,35 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     });
   }
 
+  Future<void> _syncConversationState() async {
+    final repo = ref.read(repositoryProvider);
+    if (repo == null || !repo.isSignedIn) {
+      return;
+    }
+    try {
+      final results = await Future.wait([
+        repo.isActiveMember(widget.chatId),
+        repo.conversationDetails(widget.chatId),
+      ]);
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _isActiveMember = results[0] as bool;
+        _details = results[1] as ConversationDetails?;
+        if (!_isActiveMember) {
+          _replyTo = null;
+        }
+      });
+    } catch (_) {
+      // Keep current membership state when offline.
+    }
+  }
+
   void _sendMessage(String text) {
+    if (!_isActiveMember) {
+      return;
+    }
     final reply = _replyTo;
     setState(() => _replyTo = null);
     NotificationFeedbackService.instance.playConversationTone(
@@ -151,7 +182,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final isTyping = ref.watch(typingProvider(widget.chatId));
     final language =
         profile?.preferredLanguage?.nativeName ?? AppStrings.languageLabel;
-    final isGroup = chat?.isGroup ?? false;
+    final isGroup = chat?.isGroup ?? _details?.isGroup ?? false;
+    final chatName = chat?.name ?? _details?.name ?? '';
+    final chatPhoto = chat?.photoPath ?? _details?.avatarUrl;
     final currentUserId = ref.watch(sessionUserIdProvider).valueOrNull;
     final groupMembers = isGroup
         ? (ref.watch(groupMembersProvider(widget.chatId)).valueOrNull ??
@@ -167,19 +200,23 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         : '${AppStrings.languageLabel}: $language';
     final showLoadEarlier = notifier.hasMore && messages.isNotEmpty;
     final headerCount = showLoadEarlier ? 1 : 0;
+    ref.listen(chatsProvider, (_, _) => _syncConversationState());
 
     return Scaffold(
       backgroundColor: AppColors.chatBackground,
       appBar: ChatAppBar(
-        name: chat?.name ?? '',
+        name: chatName,
         subtitle: headerSubtitle,
-        photoPath: chat?.photoPath,
+        photoPath: chatPhoto,
         isFavourite: chat?.isFavourite ?? false,
         isGroup: isGroup,
         onFavouriteChanged: _toggleFavourite,
         onTitleTap: isGroup
-            ? () => context.push(RouteNames.groupInfo
-                .replaceFirst(':id', Uri.encodeComponent(widget.chatId)))
+            ? () async {
+                await context.push(RouteNames.groupInfo
+                    .replaceFirst(':id', Uri.encodeComponent(widget.chatId)));
+                await _syncConversationState();
+              }
             : null,
       ),
       body: Column(
@@ -212,10 +249,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                       final sameSenderAsPrevious = previous != null &&
                           !previous.isOutgoing &&
                           !message.isOutgoing &&
-                          (message.senderId != null &&
-                                  previous.senderId != null
+                          ((message.senderId != null &&
+                                  previous.senderId != null)
                               ? message.senderId == previous.senderId
-                              : message.senderName == previous.senderName);
+                              : (message.senderName?.isNotEmpty ?? false) &&
+                                  message.senderName == previous.senderName);
                       final showSenderHeader =
                           isGroup && !message.isOutgoing && !sameSenderAsPrevious;
                       return MessageBubble(
@@ -229,7 +267,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                         showTimestamps: settings.showTimestamps,
                         showTranslationLabels: settings.showTranslationLabels,
                         compactMode: settings.compactMode,
-                        onReply: message.status == DeliveryStatus.sending ||
+                        onReply: !_isActiveMember ||
+                                message.status == DeliveryStatus.sending ||
                                 message.status == DeliveryStatus.failed
                             ? null
                             : () => setState(() => _replyTo = message),
@@ -257,7 +296,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               textAlign: TextAlign.center,
             ),
           ),
-          if (_replyTo != null)
+          if (_replyTo != null && _isActiveMember)
             Container(
               color: AppColors.secondarySurface,
               child: ListTile(
@@ -279,24 +318,41 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                 ),
               ),
             ),
-          VoiceSnippetPanel(
-            conversationId: widget.chatId,
-            onConfirmSend: _sendMessage,
-          ),
-          MessageComposer(
-            onSend: _sendMessage,
-            isRecording: ref.watch(voiceSnippetProvider).status ==
-                VoiceSnippetStatus.recording,
-            onVoiceTap: () {
-              final voice = ref.read(voiceSnippetProvider);
-              final voiceNotifier = ref.read(voiceSnippetProvider.notifier);
-              if (voice.status == VoiceSnippetStatus.recording) {
-                voiceNotifier.stopAndProcess();
-              } else {
-                voiceNotifier.startRecording(conversationId: widget.chatId);
-              }
-            },
-          ),
+          if (isGroup && !_isActiveMember)
+            SafeArea(
+              top: false,
+              child: Container(
+                width: double.infinity,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                child: Text(
+                  AppStrings.leftGroupNotice,
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.bodyMedium,
+                ),
+              ),
+            )
+          else ...[
+            VoiceSnippetPanel(
+              conversationId: widget.chatId,
+              onConfirmSend: _sendMessage,
+            ),
+            MessageComposer(
+              onSend: _sendMessage,
+              isRecording: ref.watch(voiceSnippetProvider).status ==
+                  VoiceSnippetStatus.recording,
+              onVoiceTap: () {
+                final voice = ref.read(voiceSnippetProvider);
+                final voiceNotifier = ref.read(voiceSnippetProvider.notifier);
+                if (voice.status == VoiceSnippetStatus.recording) {
+                  voiceNotifier.stopAndProcess();
+                } else {
+                  voiceNotifier.startRecording(conversationId: widget.chatId);
+                }
+              },
+            ),
+          ],
         ],
       ),
     );

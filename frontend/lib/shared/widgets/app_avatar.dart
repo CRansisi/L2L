@@ -30,24 +30,27 @@ class AppAvatar extends StatelessWidget {
     if (path == null || path.trim().isEmpty) {
       return null;
     }
-    if (path.startsWith('data:')) {
-      final comma = path.indexOf(',');
+    final trimmed = path.trim();
+    if (trimmed.startsWith('data:')) {
+      final comma = trimmed.indexOf(',');
       if (comma != -1) {
         try {
-          return MemoryImage(base64Decode(path.substring(comma + 1)));
+          return MemoryImage(base64Decode(trimmed.substring(comma + 1)));
         } catch (_) {
           return null;
         }
       }
       return null;
     }
-    if (kIsWeb ||
-        path.startsWith('http://') ||
-        path.startsWith('https://') ||
-        path.startsWith('blob:')) {
-      return NetworkImage(path);
+    if (trimmed.startsWith('http://') ||
+        trimmed.startsWith('https://') ||
+        trimmed.startsWith('blob:')) {
+      return NetworkImage(trimmed);
     }
-    return FileImage(File(path));
+    if (kIsWeb) {
+      return NetworkImage(trimmed);
+    }
+    return FileImage(File(trimmed));
   }
 
   @override

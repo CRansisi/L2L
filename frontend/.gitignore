@@ -5,6 +5,9 @@
 dart_defines.json
 
 # Miscellaneous
+.env
+.env.*
+!.env.example
 *.class
 *.log
 *.pyc
