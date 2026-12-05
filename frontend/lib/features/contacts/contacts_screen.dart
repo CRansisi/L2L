@@ -6,6 +6,7 @@ import '../../core/constants/app_strings.dart';
 import '../../core/router/route_names.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text_styles.dart';
+import '../../data/l2l_repository.dart';
 import '../../providers/contacts_provider.dart';
 import '../../providers/backend_providers.dart';
 import '../../providers/chats_provider.dart';
@@ -52,6 +53,48 @@ class _ContactsScreenState extends ConsumerState<ContactsScreen> {
     }
   }
 
+  Future<void> _openJoinViaLinkDialog() async {
+    final controller = TextEditingController();
+    final raw = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text(AppStrings.joinGroupViaLink),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: const InputDecoration(
+            hintText: AppStrings.pasteInviteLinkHint,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text(AppStrings.cancel),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(minimumSize: const Size(64, 40)),
+            onPressed: () => Navigator.pop(dialogContext, controller.text),
+            child: const Text(AppStrings.openInvite),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (raw == null || !mounted) {
+      return;
+    }
+    final token = L2LRepository.extractInviteToken(raw);
+    if (token == null || token.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text(AppStrings.inviteInvalidOrExpired)),
+      );
+      return;
+    }
+    context.push(
+      RouteNames.joinGroup.replaceFirst(':token', Uri.encodeComponent(token)),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final contacts = ref.watch(contactsProvider);
@@ -65,6 +108,11 @@ class _ContactsScreenState extends ConsumerState<ContactsScreen> {
       appBar: AppBar(
         title: const Text(AppStrings.contacts),
         actions: [
+          IconButton(
+            tooltip: AppStrings.joinGroupViaLink,
+            onPressed: _openJoinViaLinkDialog,
+            icon: const Icon(Icons.link),
+          ),
           IconButton(
             tooltip: AppStrings.newGroup,
             onPressed: () => context.push(RouteNames.createGroup),

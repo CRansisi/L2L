@@ -267,6 +267,40 @@ abstract final class AppStrings {
   static const voiceMicDenied =
       'Microphone permission is needed to record voice snippets.';
   static const voiceAvailableInChat = 'Available in chat composer';
+  static const inviteViaLink = 'Invite via link';
+  static const inviteViaLinkSubtitle =
+      'Share a link to let people join this group';
+  static const inviteLinkNotice =
+      'Anyone with Link2Lanka can follow this link to join this group. Only share it with people you trust.';
+  static const copyLink = 'Copy link';
+  static const shareLink = 'Share link';
+  static const resetLink = 'Reset link';
+  static const revokeLink = 'Revoke link';
+  static const resetLinkConfirm =
+      'Reset this invite link? The previous link will stop working and a new link will be created.';
+  static const revokeLinkConfirm =
+      'Revoke this invite link? Nobody will be able to join with the current link until you create a new one.';
+  static const inviteLinkCopied = 'Invite link copied.';
+  static const inviteMessageCopied = 'Invite message copied to share.';
+  static const inviteLinkRevoked = 'Invite link revoked.';
+  static const inviteLinkInactive =
+      'No active invite link. Generate a new link when you are ready to invite others.';
+  static const generateNewLink = 'Generate new link';
+  static const joinGroupViaLink = 'Join via invite link';
+  static const pasteInviteLinkHint = 'Paste group invite link or code';
+  static const openInvite = 'Open invite';
+  static const groupInviteTitle = 'Group invite';
+  static const joinGroup = 'Join group';
+  static const openChat = 'Open chat';
+  static const alreadyInGroup = 'You are already a member of this group.';
+  static const inviteUnavailableTitle = 'Invite link unavailable';
+  static const inviteInvalidOrExpired =
+      'This invite link may have been reset, revoked, or expired.';
+  static const inviteLoadFailed =
+      'Could not load this group invite. Check your connection and try again.';
+  static const groupFullError =
+      'This group has reached its maximum number of members.';
+  static const goHome = 'Go home';
 
   static String messageCharacterCount(int current, int maximum) =>
       messageCharacterCountLabel

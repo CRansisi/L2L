@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -94,7 +95,9 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
       if (error.code == 'PGRST202' ||
           error.code == '42883' ||
           text.contains('clear_conversation_history') ||
-          text.contains('transfer_group_ownership')) {
+          text.contains('transfer_group_ownership') ||
+          text.contains('get_or_create_group_invite') ||
+          text.contains('revoke_group_invite')) {
         return AppStrings.migrationNeeded;
       }
     }
@@ -538,6 +541,7 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
       try {
         await repo.transferGroupOwnership(widget.chatId, selectedOwnerId!);
         await repo.groupRemove(widget.chatId, me);
+        ref.invalidate(groupMembersProvider(widget.chatId));
         ref.invalidate(messagesProvider(widget.chatId));
         await ref.read(chatsProvider.notifier).refresh();
         if (mounted) {
@@ -578,6 +582,7 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
     setState(() => _busy = true);
     try {
       await repo.groupRemove(widget.chatId, me);
+      ref.invalidate(groupMembersProvider(widget.chatId));
       ref.invalidate(messagesProvider(widget.chatId));
       await ref.read(chatsProvider.notifier).refresh();
       if (mounted) {
@@ -590,6 +595,29 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
         setState(() => _busy = false);
       }
     }
+  }
+
+  Future<void> _openInviteLinkSheet(
+    String groupName,
+    String? groupAvatar,
+  ) async {
+    final repo = ref.read(repositoryProvider);
+    if (repo == null) {
+      return;
+    }
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (sheetContext) => _GroupInviteLinkSheet(
+        conversationId: widget.chatId,
+        groupName: groupName,
+        groupAvatar: groupAvatar,
+        repo: repo,
+        errorMapper: _errorMessage,
+        onMessage: _showSnack,
+      ),
+    );
   }
 
   @override
@@ -749,6 +777,31 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
                             ],
                           ),
                         ),
+                        if (isAdmin)
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(16, 10, 16, 2),
+                            child: Card(
+                              margin: EdgeInsets.zero,
+                              child: ListTile(
+                                leading: CircleAvatar(
+                                  backgroundColor: AppColors.secondarySurface,
+                                  foregroundColor: AppColors.primary,
+                                  child: const Icon(Icons.link),
+                                ),
+                                title: const Text(AppStrings.inviteViaLink),
+                                subtitle: const Text(
+                                  AppStrings.inviteViaLinkSubtitle,
+                                ),
+                                trailing: const Icon(Icons.chevron_right),
+                                onTap: _busy
+                                    ? null
+                                    : () => _openInviteLinkSheet(
+                                          groupName,
+                                          groupAvatar,
+                                        ),
+                              ),
+                            ),
+                          ),
                         Padding(
                           padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
                           child: TextField(
@@ -1080,6 +1133,326 @@ class _AddMembersDialogState extends State<_AddMembersDialog> {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _GroupInviteLinkSheet extends StatefulWidget {
+  const _GroupInviteLinkSheet({
+    required this.conversationId,
+    required this.groupName,
+    required this.groupAvatar,
+    required this.repo,
+    required this.errorMapper,
+    required this.onMessage,
+  });
+
+  final String conversationId;
+  final String groupName;
+  final String? groupAvatar;
+  final L2LRepository repo;
+  final String Function(Object error) errorMapper;
+  final void Function(String message) onMessage;
+
+  @override
+  State<_GroupInviteLinkSheet> createState() => _GroupInviteLinkSheetState();
+}
+
+class _GroupInviteLinkSheetState extends State<_GroupInviteLinkSheet> {
+  GroupInviteLink? _invite;
+  bool _loading = true;
+  bool _busy = false;
+  bool _revoked = false;
+  String? _error;
+  String? _statusMessage;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadInvite();
+  }
+
+  Future<void> _loadInvite({bool reset = false}) async {
+    setState(() {
+      _loading = _invite == null;
+      _busy = _invite != null;
+      _error = null;
+      _revoked = false;
+      _statusMessage = null;
+    });
+    try {
+      final link = await widget.repo.getOrCreateGroupInvite(
+        widget.conversationId,
+        reset: reset,
+      );
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _invite = link;
+        _loading = false;
+        _busy = false;
+      });
+    } catch (error) {
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _loading = false;
+        _busy = false;
+        _error = widget.errorMapper(error);
+      });
+    }
+  }
+
+  Future<void> _copyLink(String url) async {
+    await Clipboard.setData(ClipboardData(text: url));
+    if (mounted) {
+      setState(() => _statusMessage = AppStrings.inviteLinkCopied);
+      widget.onMessage(AppStrings.inviteLinkCopied);
+    }
+  }
+
+  Future<void> _shareLink(String url) async {
+    final shareText = 'Join "${widget.groupName}" on Link2Lanka: $url';
+    await Clipboard.setData(ClipboardData(text: shareText));
+    if (mounted) {
+      setState(() => _statusMessage = AppStrings.inviteMessageCopied);
+      widget.onMessage(AppStrings.inviteMessageCopied);
+    }
+  }
+
+  Future<void> _confirmReset() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text(AppStrings.resetLink),
+        content: const Text(AppStrings.resetLinkConfirm),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text(AppStrings.cancel),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(minimumSize: const Size(64, 40)),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text(AppStrings.resetLink),
+          ),
+        ],
+      ),
+    );
+    if (confirmed ?? false) {
+      await _loadInvite(reset: true);
+    }
+  }
+
+  Future<void> _confirmRevoke() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text(AppStrings.revokeLink),
+        content: const Text(AppStrings.revokeLinkConfirm),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text(AppStrings.cancel),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(minimumSize: const Size(64, 40)),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text(AppStrings.revokeLink),
+          ),
+        ],
+      ),
+    );
+    if (!(confirmed ?? false) || _busy) {
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      await widget.repo.revokeGroupInvite(widget.conversationId);
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _invite = null;
+        _revoked = true;
+        _busy = false;
+      });
+      widget.onMessage(AppStrings.inviteLinkRevoked);
+    } catch (error) {
+      if (!mounted) {
+        return;
+      }
+      setState(() => _busy = false);
+      widget.onMessage(widget.errorMapper(error));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final invite = _invite;
+    final url =
+        invite == null ? null : L2LRepository.buildInviteUrl(invite.token);
+
+    return SafeArea(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 480),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    AppAvatar(
+                      name: widget.groupName,
+                      photoPath: widget.groupAvatar,
+                      radius: 24,
+                      isGroup: true,
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            widget.groupName,
+                            style: Theme.of(context).textTheme.titleMedium,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          Text(
+                            AppStrings.inviteViaLink,
+                            style: Theme.of(context)
+                                .textTheme
+                                .bodySmall
+                                ?.copyWith(color: colorScheme.onSurfaceVariant),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                if (_busy && !_loading) const LinearProgressIndicator(),
+                if (_loading)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 28),
+                    child: Center(child: CircularProgressIndicator()),
+                  )
+                else if (_error != null)
+                  Column(
+                    children: [
+                      Text(
+                        _error!,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: colorScheme.error),
+                      ),
+                      const SizedBox(height: 12),
+                      FilledButton(
+                        onPressed: _loadInvite,
+                        child: const Text(AppStrings.retry),
+                      ),
+                    ],
+                  )
+                else if (_revoked || url == null)
+                  Column(
+                    children: [
+                      Text(
+                        AppStrings.inviteLinkInactive,
+                        textAlign: TextAlign.center,
+                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                              color: colorScheme.onSurfaceVariant,
+                            ),
+                      ),
+                      const SizedBox(height: 16),
+                      FilledButton.icon(
+                        onPressed: _busy ? null : () => _loadInvite(),
+                        icon: const Icon(Icons.link),
+                        label: const Text(AppStrings.generateNewLink),
+                      ),
+                    ],
+                  )
+                else ...[
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: AppColors.secondarySurface,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: AppColors.border),
+                    ),
+                    child: SelectableText(
+                      url,
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                            color: AppColors.primaryDeep,
+                            fontWeight: FontWeight.w600,
+                          ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    AppStrings.inviteLinkNotice,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: colorScheme.onSurfaceVariant,
+                        ),
+                  ),
+                  if (_statusMessage != null) ...[
+                    const SizedBox(height: 10),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: colorScheme.primaryContainer,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Text(
+                        _statusMessage!,
+                        textAlign: TextAlign.center,
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                              color: colorScheme.onPrimaryContainer,
+                              fontWeight: FontWeight.w600,
+                            ),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+                  ListTile(
+                    leading: const Icon(Icons.copy_outlined),
+                    title: const Text(AppStrings.copyLink),
+                    onTap: _busy ? null : () => _copyLink(url),
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.share_outlined),
+                    title: const Text(AppStrings.shareLink),
+                    onTap: _busy ? null : () => _shareLink(url),
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.refresh_outlined),
+                    title: const Text(AppStrings.resetLink),
+                    onTap: _busy ? null : _confirmReset,
+                  ),
+                  ListTile(
+                    leading: Icon(
+                      Icons.link_off_outlined,
+                      color: colorScheme.error,
+                    ),
+                    title: Text(
+                      AppStrings.revokeLink,
+                      style: TextStyle(color: colorScheme.error),
+                    ),
+                    onTap: _busy ? null : _confirmRevoke,
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

@@ -218,6 +218,15 @@ class ChatsNotifier extends Notifier<List<Chat>> {
       return;
     }
     await repo.clearConversationHistory(chatId);
+    _all = [
+      for (final chat in _all)
+        if (chat.id == chatId)
+          chat.copyWith(clearLastMessage: true, unreadCount: 0)
+        else
+          chat,
+    ];
+    state = _all;
+    ref.read(messagesProvider(chatId).notifier).clearLocalMessages();
     ref.invalidate(messagesProvider(chatId));
     await refresh();
   }
@@ -252,6 +261,15 @@ class MessagesNotifier extends FamilyNotifier<List<Message>, String> {
 
   @override
   List<Message> build(String arg) {
+    _debounce?.cancel();
+    _server = const [];
+    _outbox.clear();
+    _outboxPayload.clear();
+    hasMore = true;
+    _markedRead = 0;
+    _ensureRequested = false;
+    _initialLoadDone = false;
+
     final userId = ref.watch(sessionUserIdProvider).valueOrNull;
     final repo = ref.watch(repositoryProvider);
     ref.watch(chatCleanupProvider);
@@ -267,6 +285,16 @@ class MessagesNotifier extends FamilyNotifier<List<Message>, String> {
     return const [];
   }
 
+  void clearLocalMessages() {
+    _debounce?.cancel();
+    _server = const [];
+    _outbox.clear();
+    _outboxPayload.clear();
+    hasMore = false;
+    _markedRead = 0;
+    state = const [];
+  }
+
   void _scheduleReload() {
     _debounce?.cancel();
     _debounce = Timer(const Duration(milliseconds: 250), reload);
@@ -280,7 +308,10 @@ class MessagesNotifier extends FamilyNotifier<List<Message>, String> {
 
     final visibleServer = hideMessages
         ? const <Message>[]
-        : _server.where((m) => m.sequence > cutoff).toList();
+        : _server
+            .where((m) =>
+                m.sequence > cutoff || (cutoff == 0 && m.isSystemEvent))
+            .toList();
 
     final serverClientIds = visibleServer
         .map((m) => m.clientMessageId)
@@ -290,6 +321,18 @@ class MessagesNotifier extends FamilyNotifier<List<Message>, String> {
     state = [...visibleServer, ..._outbox.values];
   }
 
+  List<Message> _mergeTimeline(List<Message> a, List<Message> b) {
+    final byKey = <(bool, String), Message>{};
+    for (final item in a) {
+      byKey[(item.isSystemEvent, item.id)] = item;
+    }
+    for (final item in b) {
+      byKey[(item.isSystemEvent, item.id)] = item;
+    }
+    final merged = byKey.values.toList()..sort(L2LRepository.compareTimelineItems);
+    return merged;
+  }
+
   Future<void> reload() async {
     final repo = ref.read(repositoryProvider);
     if (repo == null || !repo.isSignedIn) {
@@ -297,12 +340,20 @@ class MessagesNotifier extends FamilyNotifier<List<Message>, String> {
     }
     try {
       final latest = await repo.fetchMessages(arg);
-      // Keep any older pages already loaded.
-      final loadedOlder = _server.where(
-          (m) => latest.isEmpty || m.sequence < latest.first.sequence);
-      _server = [...loadedOlder, ...latest];
-      if (_server.length < L2LRepository.pageSize) {
+      if (latest.isEmpty) {
+        _server = const [];
         hasMore = false;
+      } else {
+        final normalLatest = latest.where((m) => !m.isSystemEvent).toList();
+        final firstLatestSeq = latest.first.sequence;
+        // Keep any older pages already loaded.
+        final loadedOlder =
+            _server.where((m) => m.sequence < firstLatestSeq).toList();
+        _server = _mergeTimeline(loadedOlder, latest);
+        if (normalLatest.length < L2LRepository.pageSize &&
+            latest.length < L2LRepository.pageSize) {
+          hasMore = false;
+        }
       }
       _publish();
       await _syncReceiptsAndTranslations(repo);
@@ -312,7 +363,8 @@ class MessagesNotifier extends FamilyNotifier<List<Message>, String> {
   }
 
   Future<void> _syncReceiptsAndTranslations(L2LRepository repo) async {
-    final incoming = _server.where((m) => !m.isOutgoing).toList();
+    final incoming =
+        _server.where((m) => !m.isOutgoing && !m.isSystemEvent).toList();
     if (incoming.isNotEmpty) {
       final latestSequence = incoming.last.sequence;
       if (latestSequence > _markedRead) {
@@ -363,12 +415,18 @@ class MessagesNotifier extends FamilyNotifier<List<Message>, String> {
     if (repo == null || _server.isEmpty || !hasMore) {
       return;
     }
+    final normal = _server.where((m) => !m.isSystemEvent).toList();
+    if (normal.isEmpty) {
+      hasMore = false;
+      return;
+    }
     final older =
-        await repo.fetchMessages(arg, beforeSequence: _server.first.sequence);
-    if (older.length < L2LRepository.pageSize) {
+        await repo.fetchMessages(arg, beforeSequence: normal.first.sequence);
+    final olderNormalCount = older.where((m) => !m.isSystemEvent).length;
+    if (olderNormalCount < L2LRepository.pageSize) {
       hasMore = false;
     }
-    _server = [...older, ..._server];
+    _server = _mergeTimeline(older, _server);
     _publish();
   }
 
