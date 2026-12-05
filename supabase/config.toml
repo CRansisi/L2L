@@ -40,6 +40,8 @@ enable_confirmations = true
 verify_jwt = true
 [functions.retry-translation]
 verify_jwt = true
+[functions.transcribe-voice]
+verify_jwt = true
 # Called by pg_cron / the other functions with the service-role key.
 [functions.process-translation-jobs]
 verify_jwt = false

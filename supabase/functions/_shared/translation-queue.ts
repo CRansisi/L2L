@@ -128,16 +128,16 @@ async function processJob(db: SupabaseClient, job: Job): Promise<"done" | "retry
     };
 
     let result = await translateWithGemini(baseInput);
-    let validation = validateTranslation(message.original_text, result.translated_text);
+    let validation = validateTranslation(message.original_text, result.translated_text, job.target_language);
     if (!validation.ok) {
       // One strict regeneration; then keep the result but flag it as uncertain.
       try {
         result = await translateWithGemini({
           ...baseInput,
           extra_instruction:
-            `A previous attempt lost these details: ${validation.issues.join(", ")}. Preserve all numbers, times, codes and URLs exactly.`,
+            `A previous attempt failed validation (${validation.issues.join(", ")}). Use ONLY the requested target script (never leak Bengali/Devanagari/other scripts) and preserve all numbers, times, codes and URLs exactly.`,
         });
-        validation = validateTranslation(message.original_text, result.translated_text);
+        validation = validateTranslation(message.original_text, result.translated_text, job.target_language);
       } catch { /* keep first result, flagged below */ }
     }
 

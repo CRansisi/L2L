@@ -1,0 +1,782 @@
+{
+  "language_detection": {
+    "total": 16,
+    "baseline_correct": 10,
+    "enhanced_correct": 16,
+    "baseline_accuracy": 0.625,
+    "enhanced_accuracy": 1.0,
+    "mean_latency_ms": 0.0229,
+    "details": [
+      {
+        "id": "sl_01",
+        "expected": "ta-Latn",
+        "baseline": "si-Latn",
+        "enhanced": "ta-Latn",
+        "baseline_ok": false,
+        "enhanced_ok": true
+      },
+      {
+        "id": "sl_02",
+        "expected": "ta-Latn",
+        "baseline": "ta-Latn",
+        "enhanced": "ta-Latn",
+        "baseline_ok": true,
+        "enhanced_ok": true
+      },
+      {
+        "id": "sl_03",
+        "expected": "ta-Latn",
+        "baseline": "unknown",
+        "enhanced": "ta-Latn",
+        "baseline_ok": false,
+        "enhanced_ok": true
+      },
+      {
+        "id": "sl_04",
+        "expected": "ta-Latn",
+        "baseline": "ta-Latn",
+        "enhanced": "ta-Latn",
+        "baseline_ok": true,
+        "enhanced_ok": true
+      },
+      {
+        "id": "sl_05",
+        "expected": "ta-Latn",
+        "baseline": "unknown",
+        "enhanced": "ta-Latn",
+        "baseline_ok": false,
+        "enhanced_ok": true
+      },
+      {
+        "id": "sl_06",
+        "expected": "ta-Latn",
+        "baseline": "ta-Latn",
+        "enhanced": "ta-Latn",
+        "baseline_ok": true,
+        "enhanced_ok": true
+      },
+      {
+        "id": "var_01",
+        "expected": "ta-Latn",
+        "baseline": "ta-Latn",
+        "enhanced": "ta-Latn",
+        "baseline_ok": true,
+        "enhanced_ok": true
+      },
+      {
+        "id": "var_02",
+        "expected": "ta-Latn",
+        "baseline": "ta-Latn",
+        "enhanced": "ta-Latn",
+        "baseline_ok": true,
+        "enhanced_ok": true
+      },
+      {
+        "id": "var_03",
+        "expected": "ta-Latn",
+        "baseline": "ta-Latn",
+        "enhanced": "ta-Latn",
+        "baseline_ok": true,
+        "enhanced_ok": true
+      },
+      {
+        "id": "var_04",
+        "expected": "ta-Latn",
+        "baseline": "unknown",
+        "enhanced": "ta-Latn",
+        "baseline_ok": false,
+        "enhanced_ok": true
+      },
+      {
+        "id": "ctx_01",
+        "expected": "ta-Latn",
+        "baseline": "ta-Latn",
+        "enhanced": "ta-Latn",
+        "baseline_ok": true,
+        "enhanced_ok": true
+      },
+      {
+        "id": "ctx_02",
+        "expected": "ta-Latn",
+        "baseline": "unknown",
+        "enhanced": "ta-Latn",
+        "baseline_ok": false,
+        "enhanced_ok": true
+      },
+      {
+        "id": "out_01",
+        "expected": "si-Latn",
+        "baseline": "si-Latn",
+        "enhanced": "si-Latn",
+        "baseline_ok": true,
+        "enhanced_ok": true
+      },
+      {
+        "id": "out_02",
+        "expected": "en",
+        "baseline": "en",
+        "enhanced": "en",
+        "baseline_ok": true,
+        "enhanced_ok": true
+      },
+      {
+        "id": "out_03",
+        "expected": "si",
+        "baseline": "si",
+        "enhanced": "si",
+        "baseline_ok": true,
+        "enhanced_ok": true
+      },
+      {
+        "id": "edge_01",
+        "expected": "ta-Latn",
+        "baseline": "si-Latn",
+        "enhanced": "ta-Latn",
+        "baseline_ok": false,
+        "enhanced_ok": true
+      }
+    ]
+  },
+  "transliteration": {
+    "lebiraja_status": {
+      "available": false,
+      "model_id": "lebiraja/tamil-tanglish-translit-v2",
+      "load_time_ms": 829.2,
+      "fallback_reason": "gated_repo_requires_hf_token_and_approval"
+    },
+    "protected_token_preservation": "33/33",
+    "protected_preservation_rate": 1.0,
+    "mean_sample_latency_ms": 0.03,
+    "samples": [
+      {
+        "id": "sl_01",
+        "original": "machan innaikku 10.30am lecture irukko? CS2040 class cancel aayiducha?",
+        "hint": "machan innaikku 10.30am lecture irukko? CS2040 class cancel aayiducha?",
+        "preserved_tokens": [
+          "10",
+          "30am",
+          "lecture",
+          "CS2040",
+          "class",
+          "cancel"
+        ],
+        "translit_candidates_count": 4
+      },
+      {
+        "id": "sl_02",
+        "original": "neenga naalaikku campus ku varuvinamo? library la meet pannalaam",
+        "hint": "neenga naalaikku campus ku varuvinamo? library la meet pannalaam",
+        "preserved_tokens": [
+          "campus",
+          "library",
+          "meet"
+        ],
+        "translit_candidates_count": 6
+      },
+      {
+        "id": "sl_03",
+        "original": "nan poyittu vaaren, assignment link https://lms.uom.lk/cs3012 la upload pannitten",
+        "hint": "nan poyittu vaaren, assignment link https://lms.uom.lk/cs3012 la upload pannitten",
+        "preserved_tokens": [
+          "assignment",
+          "link",
+          "https://lms.uom.lk/cs3012",
+          "upload"
+        ],
+        "translit_candidates_count": 5
+      },
+      {
+        "id": "sl_04",
+        "original": "avan enakku ondrum sollalla, ippo thaan notice paathen",
+        "hint": "avan enakku ondrum sollalla, ippo thaan notice paathen",
+        "preserved_tokens": [
+          "notice"
+        ],
+        "translit_candidates_count": 7
+      },
+      {
+        "id": "sl_05",
+        "original": "engada group project ku Nimal um Kavitha um join aaguvinam",
+        "hint": "engada group project ku Nimal um Kavitha um join aaguvinam",
+        "preserved_tokens": [
+          "group",
+          "project",
+          "Nimal",
+          "Kavitha",
+          "join"
+        ],
+        "translit_candidates_count": 5
+      }
+    ]
+  },
+  "morgan_retrieval": {
+    "model_id": "vishnu-n/Morgan-Tanglish-v7",
+    "load_time_ms": 137419.9,
+    "embedding_dim": 384,
+    "lexical_recall_at_1": 0.9,
+    "lexical_recall_at_3": 0.9,
+    "semantic_recall_at_1": 0.6,
+    "semantic_recall_at_3": 1.0,
+    "hybrid_recall_at_1": 1.0,
+    "hybrid_recall_at_3": 1.0,
+    "mean_query_latency_ms": 14.74,
+    "p95_query_latency_ms": 19.98,
+    "per_query": [
+      {
+        "id": "q1",
+        "query": "neenga naalaikku campus ku varuvinamo?",
+        "expected": [
+          "sl_kb_02"
+        ],
+        "lexical_top3": [
+          [
+            "sl_kb_02",
+            1.0
+          ],
+          [
+            "sl_kb_06",
+            0.25
+          ],
+          [
+            "sl_kb_01",
+            0.231
+          ]
+        ],
+        "semantic_top3": [
+          [
+            "seed_02",
+            0.332
+          ],
+          [
+            "sl_kb_02",
+            0.281
+          ],
+          [
+            "sl_kb_05",
+            0.217
+          ]
+        ],
+        "hybrid_top3": [
+          [
+            "sl_kb_02",
+            0.677
+          ],
+          [
+            "seed_02",
+            0.249
+          ],
+          [
+            "sl_kb_01",
+            0.204
+          ]
+        ],
+        "latency_ms": 21.68
+      },
+      {
+        "id": "q2",
+        "query": "vidiyam 8 manikku lab irukko?",
+        "expected": [
+          "sl_kb_03",
+          "sl_kb_08"
+        ],
+        "lexical_top3": [
+          [
+            "sl_kb_03",
+            1.0
+          ],
+          [
+            "sl_kb_08",
+            1.0
+          ],
+          [
+            "sl_kb_02",
+            0.182
+          ]
+        ],
+        "semantic_top3": [
+          [
+            "sl_kb_05",
+            0.428
+          ],
+          [
+            "seed_03",
+            0.247
+          ],
+          [
+            "sl_kb_03",
+            0.215
+          ]
+        ],
+        "hybrid_top3": [
+          [
+            "sl_kb_03",
+            0.647
+          ],
+          [
+            "sl_kb_08",
+            0.623
+          ],
+          [
+            "sl_kb_05",
+            0.332
+          ]
+        ],
+        "latency_ms": 10.48
+      },
+      {
+        "id": "q3",
+        "query": "avan enakku ondrum sollalla",
+        "expected": [
+          "sl_kb_04"
+        ],
+        "lexical_top3": [
+          [
+            "sl_kb_04",
+            1.0
+          ],
+          [
+            "sl_kb_07",
+            0.471
+          ],
+          [
+            "seed_03",
+            0.4
+          ]
+        ],
+        "semantic_top3": [
+          [
+            "seed_02",
+            0.249
+          ],
+          [
+            "sl_kb_05",
+            0.237
+          ],
+          [
+            "sl_kb_04",
+            0.232
+          ]
+        ],
+        "hybrid_top3": [
+          [
+            "sl_kb_04",
+            0.654
+          ],
+          [
+            "seed_03",
+            0.265
+          ],
+          [
+            "seed_02",
+            0.218
+          ]
+        ],
+        "latency_ms": 10.63
+      },
+      {
+        "id": "q4",
+        "query": "nan poyittu vaaren machan",
+        "expected": [
+          "sl_kb_01",
+          "seed_02"
+        ],
+        "lexical_top3": [
+          [
+            "seed_02",
+            1.0
+          ],
+          [
+            "sl_kb_01",
+            1.0
+          ],
+          [
+            "sl_kb_05",
+            0.192
+          ]
+        ],
+        "semantic_top3": [
+          [
+            "seed_02",
+            0.258
+          ],
+          [
+            "sl_kb_05",
+            0.226
+          ],
+          [
+            "sl_kb_01",
+            0.174
+          ]
+        ],
+        "hybrid_top3": [
+          [
+            "seed_02",
+            0.666
+          ],
+          [
+            "sl_kb_01",
+            0.628
+          ],
+          [
+            "sl_kb_05",
+            0.218
+          ]
+        ],
+        "latency_ms": 10.84
+      },
+      {
+        "id": "q5",
+        "query": "oru vazhiyaa DBMS assignment mudichitten",
+        "expected": [
+          "sl_kb_05"
+        ],
+        "lexical_top3": [
+          [
+            "sl_kb_05",
+            0.962
+          ],
+          [
+            "sl_kb_01",
+            0.312
+          ],
+          [
+            "seed_03",
+            0.167
+          ]
+        ],
+        "semantic_top3": [
+          [
+            "sl_kb_05",
+            0.393
+          ],
+          [
+            "sl_kb_03",
+            0.348
+          ],
+          [
+            "sl_kb_08",
+            0.315
+          ]
+        ],
+        "hybrid_top3": [
+          [
+            "sl_kb_05",
+            0.705
+          ],
+          [
+            "sl_kb_03",
+            0.292
+          ],
+          [
+            "sl_kb_08",
+            0.256
+          ]
+        ],
+        "latency_ms": 16.77
+      },
+      {
+        "id": "q6",
+        "query": "enakku intha topic konjam kooda vilangalla",
+        "expected": [
+          "sl_kb_07"
+        ],
+        "lexical_top3": [
+          [
+            "sl_kb_07",
+            1.0
+          ],
+          [
+            "sl_kb_06",
+            0.625
+          ],
+          [
+            "seed_03",
+            0.6
+          ]
+        ],
+        "semantic_top3": [
+          [
+            "sl_kb_05",
+            0.264
+          ],
+          [
+            "sl_kb_07",
+            0.247
+          ],
+          [
+            "sl_kb_08",
+            0.219
+          ]
+        ],
+        "hybrid_top3": [
+          [
+            "sl_kb_07",
+            0.661
+          ],
+          [
+            "seed_03",
+            0.381
+          ],
+          [
+            "sl_kb_06",
+            0.373
+          ]
+        ],
+        "latency_ms": 15.73
+      },
+      {
+        "id": "q7",
+        "query": "engada team la 4 members irukku",
+        "expected": [
+          "sl_kb_06"
+        ],
+        "lexical_top3": [
+          [
+            "sl_kb_06",
+            1.0
+          ],
+          [
+            "sl_kb_08",
+            0.5
+          ],
+          [
+            "seed_03",
+            0.4
+          ]
+        ],
+        "semantic_top3": [
+          [
+            "sl_kb_06",
+            0.306
+          ],
+          [
+            "sl_kb_05",
+            0.222
+          ],
+          [
+            "seed_02",
+            0.216
+          ]
+        ],
+        "hybrid_top3": [
+          [
+            "sl_kb_06",
+            0.688
+          ],
+          [
+            "seed_03",
+            0.261
+          ],
+          [
+            "sl_kb_08",
+            0.244
+          ]
+        ],
+        "latency_ms": 17.9
+      },
+      {
+        "id": "q8",
+        "query": "semma presentation da!",
+        "expected": [
+          "seed_04"
+        ],
+        "lexical_top3": [
+          [
+            "seed_04",
+            1.0
+          ],
+          [
+            "seed_01",
+            0.188
+          ],
+          [
+            "seed_03",
+            0.143
+          ]
+        ],
+        "semantic_top3": [
+          [
+            "seed_04",
+            0.212
+          ],
+          [
+            "sl_kb_05",
+            0.197
+          ],
+          [
+            "seed_03",
+            0.169
+          ]
+        ],
+        "hybrid_top3": [
+          [
+            "seed_04",
+            0.645
+          ],
+          [
+            "seed_03",
+            0.163
+          ],
+          [
+            "sl_kb_05",
+            0.148
+          ]
+        ],
+        "latency_ms": 13.16
+      },
+      {
+        "id": "q9",
+        "query": "finally finished my hard assignment",
+        "expected": [
+          "sl_kb_05",
+          "seed_01"
+        ],
+        "lexical_top3": [
+          [
+            "sl_kb_04",
+            0.111
+          ],
+          [
+            "sl_kb_02",
+            0.091
+          ],
+          [
+            "sl_kb_07",
+            0.091
+          ]
+        ],
+        "semantic_top3": [
+          [
+            "sl_kb_05",
+            0.5
+          ],
+          [
+            "seed_01",
+            0.305
+          ],
+          [
+            "seed_03",
+            0.195
+          ]
+        ],
+        "hybrid_top3": [
+          [
+            "sl_kb_05",
+            0.375
+          ],
+          [
+            "seed_01",
+            0.229
+          ],
+          [
+            "seed_03",
+            0.146
+          ]
+        ],
+        "latency_ms": 16.77
+      },
+      {
+        "id": "q10",
+        "query": "early morning class at 8am",
+        "expected": [
+          "sl_kb_03"
+        ],
+        "lexical_top3": [
+          [
+            "sl_kb_03",
+            0.222
+          ],
+          [
+            "seed_03",
+            0.2
+          ],
+          [
+            "sl_kb_02",
+            0.182
+          ]
+        ],
+        "semantic_top3": [
+          [
+            "sl_kb_03",
+            0.564
+          ],
+          [
+            "seed_02",
+            0.237
+          ],
+          [
+            "sl_kb_05",
+            0.219
+          ]
+        ],
+        "hybrid_top3": [
+          [
+            "sl_kb_03",
+            0.479
+          ],
+          [
+            "seed_02",
+            0.206
+          ],
+          [
+            "sl_kb_05",
+            0.164
+          ]
+        ],
+        "latency_ms": 13.4
+      }
+    ]
+  },
+  "script_validation": {
+    "passed": 5,
+    "total": 5,
+    "cases": [
+      {
+        "case": "bengali_leak_in_tamil",
+        "expected_ok": false,
+        "actual_ok": false,
+        "issues": [
+          "unexpected_script:bn(5)"
+        ],
+        "test_passed": true
+      },
+      {
+        "case": "clean_tamil_with_english_terms",
+        "expected_ok": true,
+        "actual_ok": true,
+        "issues": [],
+        "test_passed": true
+      },
+      {
+        "case": "missing_module_code_and_time",
+        "expected_ok": false,
+        "actual_ok": false,
+        "issues": [
+          "missing_token:SE3020",
+          "missing_token:11:59"
+        ],
+        "test_passed": true
+      },
+      {
+        "case": "clean_outgoing_tanglish",
+        "expected_ok": true,
+        "actual_ok": true,
+        "issues": [],
+        "test_passed": true
+      },
+      {
+        "case": "tamil_script_leaked_into_tanglish",
+        "expected_ok": false,
+        "actual_ok": false,
+        "issues": [
+          "unexpected_script:ta(20)"
+        ],
+        "test_passed": true
+      }
+    ]
+  },
+  "gemini_ab": {
+    "status": "skipped",
+    "reason": "GEMINI_API_KEY not set in local environment (kept safely in Supabase secrets)."
+  }
+}

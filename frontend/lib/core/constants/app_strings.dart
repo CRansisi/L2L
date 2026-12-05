@@ -199,6 +199,22 @@ abstract final class AppStrings {
   static const directChatSubtitle = 'Direct chat';
   static const groupChatSubtitle = 'Group chat';
   static const phoneReadOnlyHint = 'Phone number cannot be changed';
+  static const voiceRecordTooltip = 'Record voice snippet';
+  static const voiceStopTooltip = 'Stop recording';
+  static const voiceListening = 'Listening…';
+  static const voiceProcessing = 'Transcribing & translating…';
+  static const voiceSpokenLabel = 'Heard';
+  static const voiceMeaningLabel = 'Meaning check';
+  static const voiceTranslationLabel = 'Translation';
+  static const voiceConfirmExact = 'Yep, exactly';
+  static const voiceEdit = 'Edit';
+  static const voiceDoneEditing = 'Done';
+  static const voiceCheckAgain = 'Check again';
+  static const voiceUnclearDefault =
+      'Audio sounded unclear or noisy. Please try again.';
+  static const voiceMicDenied =
+      'Microphone permission is needed to record voice snippets.';
+  static const voiceAvailableInChat = 'Available in chat composer';
 
   static String messageCharacterCount(int current, int maximum) =>
       messageCharacterCountLabel

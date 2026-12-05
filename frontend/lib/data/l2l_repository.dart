@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -10,6 +11,7 @@ import '../models/chat_storage_info.dart';
 import '../models/contact.dart';
 import '../models/message.dart';
 import '../models/user_profile.dart';
+import '../models/voice_snippet.dart';
 
 class GroupMember {
   const GroupMember({
@@ -561,6 +563,29 @@ class L2LRepository {
   Future<void> retryTranslation(String translationId) async {
     await _client.functions
         .invoke('retry-translation', body: {'translation_id': translationId});
+  }
+
+  /// Sends a short raw audio snippet to the `transcribe-voice` Edge Function
+  /// for direct colloquial Sinhala/Tamil/code-mixed transcription, meaning
+  /// confirmation, and translation into [targetLanguage].
+  Future<VoiceSnippetResult> transcribeVoice({
+    required Uint8List audioBytes,
+    required String mimeType,
+    required String targetLanguage,
+    String? conversationId,
+  }) async {
+    final res = await _client.functions.invoke('transcribe-voice', body: {
+      'audio_base64': base64Encode(audioBytes),
+      'mime_type': mimeType,
+      'target_language': targetLanguage,
+      if (conversationId != null && conversationId.isNotEmpty)
+        'conversation_id': conversationId,
+    });
+    final data = res.data;
+    if (data is! Map<String, dynamic>) {
+      throw Exception('Invalid voice transcription response');
+    }
+    return VoiceSnippetResult.fromJson(data);
   }
 
   Future<void> submitFeedback({

@@ -1,0 +1,102 @@
+{
+  "conversation_ids": [
+    "3756c7a7-7265-4aa2-becb-a8a366414a1b",
+    "793249be-1e8e-4247-aecf-9d9c8ea09237",
+    "917a84e7-c87b-4e91-90f4-01cd90d7b77a",
+    "b3d52c60-0023-4c6e-9125-f899ef228d57",
+    "d371d549-2f1e-4c0a-8b12-85359b70419e",
+    "ef7cff33-0004-4d33-9d88-56c30b8e0281"
+  ],
+  "results": [
+    {
+      "case": 1,
+      "direction": "si-Latn -> ta-Latn",
+      "original": "ai tharahen inne",
+      "context": null,
+      "translation": {
+        "normalized_text": null,
+        "target_language": "ta-Latn",
+        "translated_text": null,
+        "model_identifier": null,
+        "ambiguity_detected": false,
+        "translation_status": "failed"
+      },
+      "elapsed_s": 8.5
+    },
+    {
+      "case": 2,
+      "direction": "si-Latn -> en",
+      "original": "Machan ada 10.30am CS2040 lecture eka naha, heta thiyenawa.",
+      "context": null,
+      "translation": {
+        "normalized_text": null,
+        "target_language": "en",
+        "translated_text": null,
+        "model_identifier": null,
+        "ambiguity_detected": false,
+        "translation_status": "failed"
+      },
+      "elapsed_s": 5.9
+    },
+    {
+      "case": 3,
+      "direction": "ta-Latn -> si",
+      "original": "neenga naalaikku campus ku varuvinamo? library la meet pannalaam",
+      "context": null,
+      "translation": {
+        "normalized_text": null,
+        "target_language": "si",
+        "translated_text": null,
+        "model_identifier": null,
+        "ambiguity_detected": false,
+        "translation_status": "failed"
+      },
+      "elapsed_s": 5.9
+    },
+    {
+      "case": 4,
+      "direction": "si -> ta",
+      "original": "ඔව් බං, මං වැඩේ ගොඩ දැම්මා!",
+      "context": "උඹේ assignment එක ඉවරද?",
+      "translation": {
+        "normalized_text": null,
+        "target_language": "ta",
+        "translated_text": null,
+        "model_identifier": null,
+        "ambiguity_detected": false,
+        "translation_status": "failed"
+      },
+      "elapsed_s": 5.7
+    },
+    {
+      "case": 5,
+      "direction": "ta -> en",
+      "original": "நாளைக்கு exam இருக்கு, எல்லாரும் time-க்கு வாங்க.",
+      "context": null,
+      "translation": {
+        "normalized_text": null,
+        "target_language": "en",
+        "translated_text": null,
+        "model_identifier": null,
+        "ambiguity_detected": false,
+        "translation_status": "failed"
+      },
+      "elapsed_s": 5.7
+    },
+    {
+      "case": 6,
+      "direction": "en -> ta-Latn",
+      "original": "Please submit the SE3020 report before Friday 11:59 PM.",
+      "context": null,
+      "translation": {
+        "normalized_text": null,
+        "target_language": "ta-Latn",
+        "translated_text": null,
+        "model_identifier": null,
+        "ambiguity_detected": false,
+        "translation_status": "failed"
+      },
+      "elapsed_s": 5.9
+    }
+  ]
+}

@@ -1,0 +1,298 @@
+{
+  "conversation_id": "85f9de58-ea3a-405c-8d24-24b9dcd7b5fd",
+  "ephemeral_user_ids": [
+    "de4e48eb-73ec-4d7a-a7a2-9062758ea422",
+    "0f99343c-648f-4277-8c54-db8a545d5d97",
+    "79b05567-4e7d-47d9-b250-5240d576f5e5",
+    "c39abbe0-2c57-4ae6-bf48-ef77b3018166",
+    "2a8ea5c9-e08d-481e-aa88-cb85ff0596cb"
+  ],
+  "models_seen": {
+    "null": 28
+  },
+  "statuses_seen": {
+    "processing": 28
+  },
+  "messages": [
+    {
+      "id": "d51a2d72-e8c3-4edb-a8ae-80ffd92c440f",
+      "conversation_sequence": 1,
+      "original_text": "ai tharahen inne",
+      "detected_language": null,
+      "message_translations": [
+        {
+          "normalized_text": null,
+          "target_language": "en",
+          "translated_text": null,
+          "model_identifier": null,
+          "ambiguity_detected": false,
+          "translation_status": "processing"
+        },
+        {
+          "normalized_text": null,
+          "target_language": "si",
+          "translated_text": null,
+          "model_identifier": null,
+          "ambiguity_detected": false,
+          "translation_status": "processing"
+        },
+        {
+          "normalized_text": null,
+          "target_language": "ta",
+          "translated_text": null,
+          "model_identifier": null,
+          "ambiguity_detected": false,
+          "translation_status": "processing"
+        },
+        {
+          "normalized_text": null,
+          "target_language": "ta-Latn",
+          "translated_text": null,
+          "model_identifier": null,
+          "ambiguity_detected": false,
+          "translation_status": "processing"
+        }
+      ]
+    },
+    {
+      "id": "de6f22c4-a32c-4a14-bd26-8834cce34761",
+      "conversation_sequence": 2,
+      "original_text": "Machan ada 10.30am CS2040 lecture eka naha, heta thiyenawa.",
+      "detected_language": "si-Latn",
+      "message_translations": [
+        {
+          "normalized_text": null,
+          "target_language": "en",
+          "translated_text": null,
+          "model_identifier": null,
+          "ambiguity_detected": false,
+          "translation_status": "processing"
+        },
+        {
+          "normalized_text": null,
+          "target_language": "si",
+          "translated_text": null,
+          "model_identifier": null,
+          "ambiguity_detected": false,
+          "translation_status": "processing"
+        },
+        {
+          "normalized_text": null,
+          "target_language": "ta",
+          "translated_text": null,
+          "model_identifier": null,
+          "ambiguity_detected": false,
+          "translation_status": "processing"
+        },
+        {
+          "normalized_text": null,
+          "target_language": "ta-Latn",
+          "translated_text": null,
+          "model_identifier": null,
+          "ambiguity_detected": false,
+          "translation_status": "processing"
+        }
+      ]
+    },
+    {
+      "id": "08ed6f4e-a39d-4acc-a16c-0de584055633",
+      "conversation_sequence": 3,
+      "original_text": "neenga naalaikku campus ku varuvinamo? library la meet pannalaam",
+      "detected_language": "ta-Latn",
+      "message_translations": [
+        {
+          "normalized_text": null,
+          "target_language": "en",
+          "translated_text": null,
+          "model_identifier": null,
+          "ambiguity_detected": false,
+          "translation_status": "processing"
+        },
+        {
+          "normalized_text": null,
+          "target_language": "si",
+          "translated_text": null,
+          "model_identifier": null,
+          "ambiguity_detected": false,
+          "translation_status": "processing"
+        },
+        {
+          "normalized_text": null,
+          "target_language": "si-Latn",
+          "translated_text": null,
+          "model_identifier": null,
+          "ambiguity_detected": false,
+          "translation_status": "processing"
+        },
+        {
+          "normalized_text": null,
+          "target_language": "ta",
+          "translated_text": null,
+          "model_identifier": null,
+          "ambiguity_detected": false,
+          "translation_status": "processing"
+        }
+      ]
+    },
+    {
+      "id": "5218ad97-a726-492b-a91f-2fc15713beb9",
+      "conversation_sequence": 4,
+      "original_text": "උඹේ assignment එක ඉවරද?",
+      "detected_language": "si",
+      "message_translations": [
+        {
+          "normalized_text": null,
+          "target_language": "en",
+          "translated_text": null,
+          "model_identifier": null,
+          "ambiguity_detected": false,
+          "translation_status": "processing"
+        },
+        {
+          "normalized_text": null,
+          "target_language": "si-Latn",
+          "translated_text": null,
+          "model_identifier": null,
+          "ambiguity_detected": false,
+          "translation_status": "processing"
+        },
+        {
+          "normalized_text": null,
+          "target_language": "ta",
+          "translated_text": null,
+          "model_identifier": null,
+          "ambiguity_detected": false,
+          "translation_status": "processing"
+        },
+        {
+          "normalized_text": null,
+          "target_language": "ta-Latn",
+          "translated_text": null,
+          "model_identifier": null,
+          "ambiguity_detected": false,
+          "translation_status": "processing"
+        }
+      ]
+    },
+    {
+      "id": "efdc7f69-3535-4f59-813c-ce82e04612b5",
+      "conversation_sequence": 5,
+      "original_text": "ඔව් බං, මං වැඩේ ගොඩ දැම්මා!",
+      "detected_language": "si",
+      "message_translations": [
+        {
+          "normalized_text": null,
+          "target_language": "en",
+          "translated_text": null,
+          "model_identifier": null,
+          "ambiguity_detected": false,
+          "translation_status": "processing"
+        },
+        {
+          "normalized_text": null,
+          "target_language": "si-Latn",
+          "translated_text": null,
+          "model_identifier": null,
+          "ambiguity_detected": false,
+          "translation_status": "processing"
+        },
+        {
+          "normalized_text": null,
+          "target_language": "ta",
+          "translated_text": null,
+          "model_identifier": null,
+          "ambiguity_detected": false,
+          "translation_status": "processing"
+        },
+        {
+          "normalized_text": null,
+          "target_language": "ta-Latn",
+          "translated_text": null,
+          "model_identifier": null,
+          "ambiguity_detected": false,
+          "translation_status": "processing"
+        }
+      ]
+    },
+    {
+      "id": "21bf5852-6f9e-4b57-886c-34d2a4b94566",
+      "conversation_sequence": 6,
+      "original_text": "நாளைக்கு exam இருக்கு, எல்லாரும் time-க்கு வாங்க.",
+      "detected_language": "ta",
+      "message_translations": [
+        {
+          "normalized_text": null,
+          "target_language": "en",
+          "translated_text": null,
+          "model_identifier": null,
+          "ambiguity_detected": false,
+          "translation_status": "processing"
+        },
+        {
+          "normalized_text": null,
+          "target_language": "si",
+          "translated_text": null,
+          "model_identifier": null,
+          "ambiguity_detected": false,
+          "translation_status": "processing"
+        },
+        {
+          "normalized_text": null,
+          "target_language": "si-Latn",
+          "translated_text": null,
+          "model_identifier": null,
+          "ambiguity_detected": false,
+          "translation_status": "processing"
+        },
+        {
+          "normalized_text": null,
+          "target_language": "ta-Latn",
+          "translated_text": null,
+          "model_identifier": null,
+          "ambiguity_detected": false,
+          "translation_status": "processing"
+        }
+      ]
+    },
+    {
+      "id": "04c600be-a5d3-4268-b6ce-921f97adf9c6",
+      "conversation_sequence": 7,
+      "original_text": "Please submit the SE3020 report before Friday 11:59 PM.",
+      "detected_language": null,
+      "message_translations": [
+        {
+          "normalized_text": null,
+          "target_language": "si",
+          "translated_text": null,
+          "model_identifier": null,
+          "ambiguity_detected": false,
+          "translation_status": "processing"
+        },
+        {
+          "normalized_text": null,
+          "target_language": "si-Latn",
+          "translated_text": null,
+          "model_identifier": null,
+          "ambiguity_detected": false,
+          "translation_status": "processing"
+        },
+        {
+          "normalized_text": null,
+          "target_language": "ta",
+          "translated_text": null,
+          "model_identifier": null,
+          "ambiguity_detected": false,
+          "translation_status": "processing"
+        },
+        {
+          "normalized_text": null,
+          "target_language": "ta-Latn",
+          "translated_text": null,
+          "model_identifier": null,
+          "ambiguity_detected": false,
+          "translation_status": "processing"
+        }
+      ]
+    }
+  ]
+}
