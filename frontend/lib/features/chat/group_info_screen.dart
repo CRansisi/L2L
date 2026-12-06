@@ -142,7 +142,6 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
   String _roleLabel(String role) {
     switch (role) {
       case 'owner':
-        return AppStrings.roleOwner;
       case 'admin':
         return AppStrings.roleAdmin;
       default:
@@ -378,10 +377,10 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
     required String? myRole,
   }) {
     final isMe = member.userId == me;
-    final canPromote = myRole == 'owner' && !isMe && member.role != 'owner';
-    final canRemove = !isMe &&
-        member.role != 'owner' &&
-        (myRole == 'owner' || (myRole == 'admin' && member.role == 'member'));
+    final canPromote =
+        (myRole == 'owner' || myRole == 'admin') && !isMe;
+    final canRemove =
+        !isMe && (myRole == 'owner' || myRole == 'admin');
     final languageName =
         AppLanguages.byCode(member.preferredLanguage)?.nativeName;
     final formattedPhone = PhoneCountries.formatDisplay(member.phone ?? '');
@@ -485,10 +484,10 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
               if (canPromote) ...[
                 const SizedBox(height: 8),
                 _MemberProfileActionTile(
-                  icon: member.role == 'admin'
+                  icon: (member.role == 'owner' || member.role == 'admin')
                       ? Icons.remove_moderator_outlined
                       : Icons.admin_panel_settings_outlined,
-                  label: member.role == 'admin'
+                  label: (member.role == 'owner' || member.role == 'admin')
                       ? AppStrings.removeAdmin
                       : AppStrings.makeAdmin,
                   iconColor: AppColors.primaryDeep,
@@ -500,7 +499,9 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
                       (repo) => repo.groupSetRole(
                         widget.chatId,
                         member.userId,
-                        member.role == 'admin' ? 'member' : 'admin',
+                        (member.role == 'owner' || member.role == 'admin')
+                            ? 'member'
+                            : 'admin',
                       ),
                     );
                   },
@@ -980,6 +981,76 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
                               ),
                             ),
                           ),
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 16),
+                          child: Material(
+                            color: AppColors.mainSurface,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(16),
+                              side: const BorderSide(color: AppColors.border),
+                            ),
+                            clipBehavior: Clip.antiAlias,
+                            child: Column(
+                              children: [
+                                ListTile(
+                                  dense: true,
+                                  leading: CircleAvatar(
+                                    backgroundColor: AppColors.secondarySurface,
+                                    foregroundColor: AppColors.primary,
+                                    child: const Icon(Icons.photo_library_outlined),
+                                  ),
+                                  title: const Text(
+                                    AppStrings.mediaLinksVoice,
+                                    style: TextStyle(fontWeight: FontWeight.w600),
+                                  ),
+                                  trailing: const Icon(Icons.chevron_right),
+                                  onTap: _busy
+                                      ? null
+                                      : () async {
+                                          await context.push(
+                                            RouteNames.storageDetail
+                                                .replaceFirst(
+                                                  ':id',
+                                                  Uri.encodeComponent(
+                                                    widget.chatId,
+                                                  ),
+                                                ),
+                                          );
+                                          await _load();
+                                        },
+                                ),
+                                const Divider(height: 1),
+                                ListTile(
+                                  dense: true,
+                                  leading: CircleAvatar(
+                                    backgroundColor: AppColors.secondarySurface,
+                                    foregroundColor: AppColors.primary,
+                                    child: const Icon(Icons.sd_storage_outlined),
+                                  ),
+                                  title: const Text(
+                                    AppStrings.manageStorage,
+                                    style: TextStyle(fontWeight: FontWeight.w600),
+                                  ),
+                                  trailing: const Icon(Icons.chevron_right),
+                                  onTap: _busy
+                                      ? null
+                                      : () async {
+                                          await context.push(
+                                            RouteNames.storageDetail
+                                                .replaceFirst(
+                                                  ':id',
+                                                  Uri.encodeComponent(
+                                                    widget.chatId,
+                                                  ),
+                                                ),
+                                          );
+                                          await _load();
+                                        },
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
                         Material(
                           color: AppColors.mainSurface,
                           shape: RoundedRectangleBorder(
@@ -1164,7 +1235,7 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
                                   backgroundColor:
                                       AppColors.error.withValues(alpha: 0.1),
                                   child: Icon(
-                                    Icons.cleaning_services_outlined,
+                                    Icons.remove_circle_outline,
                                     size: 18,
                                     color: colorScheme.error,
                                   ),
@@ -1221,10 +1292,10 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
     required bool isAdmin,
   }) {
     final isMe = member.userId == me;
-    final canPromote = myRole == 'owner' && !isMe && member.role != 'owner';
-    final canRemove = !isMe &&
-        member.role != 'owner' &&
-        (myRole == 'owner' || (myRole == 'admin' && member.role == 'member'));
+    final canPromote =
+        (myRole == 'owner' || myRole == 'admin') && !isMe;
+    final canRemove =
+        !isMe && (myRole == 'owner' || myRole == 'admin');
     final languageName =
         AppLanguages.byCode(member.preferredLanguage)?.nativeName;
     final formattedPhone = PhoneCountries.formatDisplay(member.phone ?? '');
@@ -1260,9 +1331,11 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
               itemBuilder: (context) => [
                 if (canPromote)
                   PopupMenuItem(
-                    value: member.role == 'admin' ? 'member' : 'admin',
+                    value: (member.role == 'owner' || member.role == 'admin')
+                        ? 'member'
+                        : 'admin',
                     child: Text(
-                      member.role == 'admin'
+                      (member.role == 'owner' || member.role == 'admin')
                           ? AppStrings.removeAdmin
                           : AppStrings.makeAdmin,
                     ),

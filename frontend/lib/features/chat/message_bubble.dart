@@ -34,6 +34,7 @@ class MessageBubble extends StatefulWidget {
     this.onReport,
     this.onRetryTranslation,
     this.onRetrySend,
+    this.onTapSender,
     this.onOpenPhoto,
     this.onOpenDocument,
     super.key,
@@ -60,6 +61,7 @@ class MessageBubble extends StatefulWidget {
   final VoidCallback? onReport;
   final VoidCallback? onRetryTranslation;
   final VoidCallback? onRetrySend;
+  final VoidCallback? onTapSender;
   final VoidCallback? onOpenPhoto;
   final VoidCallback? onOpenDocument;
 
