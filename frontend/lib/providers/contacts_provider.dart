@@ -1,9 +1,22 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../core/utils/device_contacts_service.dart';
 import '../models/contact.dart';
 import 'backend_providers.dart';
 
-/// Discoverable L2L users (server-side search_users RPC; respects privacy settings).
+final contactsPermissionProvider = StateProvider<DeviceContactsPermission>(
+  (ref) => DeviceContactsService.isSupported
+      ? DeviceContactsPermission.denied
+      : DeviceContactsPermission.unsupported,
+);
+
+/// On Android/iOS: reads the device owner's phone book (with READ_CONTACTS
+/// permission), matches phone numbers against L2L users via
+/// `match_contacts_by_phone`, and displays ONLY matched device contacts using
+/// the name saved on the device.
+///
+/// On Web/Desktop (where no native phone book exists): falls back to
+/// `search_users` so browser testing continues working cleanly.
 class ContactsNotifier extends Notifier<List<Contact>> {
   @override
   List<Contact> build() {
@@ -21,7 +34,21 @@ class ContactsNotifier extends Notifier<List<Contact>> {
       return;
     }
     try {
-      state = await repo.searchUsers();
+      if (DeviceContactsService.isSupported) {
+        final deviceResult = await DeviceContactsService.instance
+            .readDeviceContacts(requestPermission: true);
+        ref.read(contactsPermissionProvider.notifier).state =
+            deviceResult.permission;
+        if (deviceResult.permission != DeviceContactsPermission.granted) {
+          state = const [];
+          return;
+        }
+        state = await repo.matchDeviceContacts(deviceResult.phoneToSavedName);
+      } else {
+        ref.read(contactsPermissionProvider.notifier).state =
+            DeviceContactsPermission.unsupported;
+        state = await repo.searchUsers();
+      }
     } catch (_) {
       // keep previous list
     }
