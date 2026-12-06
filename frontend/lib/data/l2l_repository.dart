@@ -1950,6 +1950,52 @@ class L2LRepository {
     required String mimeType,
     String caption = '',
     String? replyToId,
+  }) => _sendBinaryAttachment(
+    conversationId: conversationId,
+    clientMessageId: clientMessageId,
+    bytes: bytes,
+    fileName: fileName,
+    mimeType: mimeType,
+    fallbackText: '📷 Photo',
+    defaultFileName: 'photo.jpg',
+    caption: caption,
+    replyToId: replyToId,
+  );
+
+  /// Sends a document attachment message: saves the message, uploads file
+  /// bytes to `attachments` storage (falling back to data URI if needed), and
+  /// inserts the `message_attachments` row.
+  Future<void> sendDocumentAttachment({
+    required String conversationId,
+    required String clientMessageId,
+    required Uint8List bytes,
+    required String fileName,
+    required String mimeType,
+    String caption = '',
+    String? replyToId,
+  }) => _sendBinaryAttachment(
+    conversationId: conversationId,
+    clientMessageId: clientMessageId,
+    bytes: bytes,
+    fileName: fileName,
+    mimeType: mimeType,
+    fallbackText:
+        fileName.trim().isNotEmpty ? '📄 ${fileName.trim()}' : '📄 Document',
+    defaultFileName: 'document',
+    caption: caption,
+    replyToId: replyToId,
+  );
+
+  Future<void> _sendBinaryAttachment({
+    required String conversationId,
+    required String clientMessageId,
+    required Uint8List bytes,
+    required String fileName,
+    required String mimeType,
+    required String fallbackText,
+    required String defaultFileName,
+    String caption = '',
+    String? replyToId,
   }) async {
     final blockStatus = await getDirectBlockStatus(conversationId);
     if (blockStatus.isBlocked) {
@@ -1959,7 +2005,7 @@ class L2LRepository {
     final res = await _client.functions.invoke('send-message', body: {
       'conversation_id': conversationId,
       'client_message_id': clientMessageId,
-      'text': cleanCaption.isNotEmpty ? cleanCaption : '📷 Photo',
+      'text': cleanCaption.isNotEmpty ? cleanCaption : fallbackText,
       if (replyToId != null) 'reply_to_message_id': replyToId,
     });
     final data = res.data as Map<String, dynamic>?;
@@ -1971,7 +2017,7 @@ class L2LRepository {
 
     final safeName = fileName.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
     final storagePath =
-        '$conversationId/$messageId/${safeName.isEmpty ? 'photo.jpg' : safeName}';
+        '$conversationId/$messageId/${safeName.isEmpty ? defaultFileName : safeName}';
     var storedPath = storagePath;
     try {
       await _client.storage.from('attachments').uploadBinary(
@@ -1986,7 +2032,7 @@ class L2LRepository {
     await _client.from('message_attachments').insert({
       'message_id': messageId,
       'storage_path': storedPath,
-      'file_name': fileName.isEmpty ? 'photo.jpg' : fileName,
+      'file_name': fileName.isEmpty ? defaultFileName : fileName,
       'mime_type': mimeType,
       'file_size': bytes.length,
     });

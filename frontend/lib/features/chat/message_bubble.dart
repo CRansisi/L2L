@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/constants/app_strings.dart';
 import '../../core/theme/app_colors.dart';
+import '../../core/utils/document_service.dart';
 import '../../core/utils/phone_countries.dart';
 import '../../models/message.dart';
 import '../../shared/widgets/app_avatar.dart';
@@ -34,6 +35,7 @@ class MessageBubble extends StatefulWidget {
     this.onRetryTranslation,
     this.onRetrySend,
     this.onOpenPhoto,
+    this.onOpenDocument,
     super.key,
   });
 
@@ -59,6 +61,7 @@ class MessageBubble extends StatefulWidget {
   final VoidCallback? onRetryTranslation;
   final VoidCallback? onRetrySend;
   final VoidCallback? onOpenPhoto;
+  final VoidCallback? onOpenDocument;
 
   @override
   State<MessageBubble> createState() => _MessageBubbleState();
@@ -415,10 +418,35 @@ class _MessageBubbleState extends State<MessageBubble> {
                                               ),
                                             ),
                                           )),
+                            )
+                          else if (message.attachmentUrl != null)
+                            _MessageDocumentAttachment(
+                              fileName:
+                                  (message.attachmentFileName ?? '').trim().isNotEmpty
+                                      ? message.attachmentFileName!.trim()
+                                      : 'Document',
+                              mimeType: message.attachmentMimeType,
+                              isOutgoing: isOutgoing,
+                              onTap: widget.selectionMode
+                                  ? (widget.onTap ?? () {})
+                                  : (widget.onOpenDocument ??
+                                      () => openDocumentAttachment(
+                                            url: message.attachmentUrl!,
+                                            fileName:
+                                                message.attachmentFileName ??
+                                                    'document',
+                                            mimeType:
+                                                message.attachmentMimeType,
+                                          )),
                             ),
                           if (!(message.attachmentUrl != null &&
-                              (message.text.trim() == '📷 Photo' ||
-                                  message.text.trim().isEmpty)))
+                              (message.text.trim().isEmpty ||
+                                  message.text.trim() == '📷 Photo' ||
+                                  (!(message.attachmentMimeType ?? '')
+                                          .startsWith('image/') &&
+                                      (message.text.trim() == '📄 Document' ||
+                                          message.text.trim() ==
+                                              '📄 ${(message.attachmentFileName ?? '').trim()}')))))
                             if (isOutgoing)
                               (widget.selectionMode ||
                                       widget.onLongPress != null)
@@ -644,6 +672,112 @@ class _MessageBubbleState extends State<MessageBubble> {
                 },
               ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MessageDocumentAttachment extends StatelessWidget {
+  const _MessageDocumentAttachment({
+    required this.fileName,
+    required this.mimeType,
+    required this.isOutgoing,
+    required this.onTap,
+  });
+
+  final String fileName;
+  final String? mimeType;
+  final bool isOutgoing;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final badge = documentExtensionBadge(fileName, mimeType);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Material(
+        color: isOutgoing
+            ? Colors.white.withValues(alpha: 0.55)
+            : AppColors.secondarySurface,
+        borderRadius: BorderRadius.circular(12),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: onTap,
+          child: Container(
+            constraints: const BoxConstraints(maxWidth: 260),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: AppColors.border.withValues(alpha: 0.8),
+              ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    color: AppColors.primary.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(9),
+                  ),
+                  alignment: Alignment.center,
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const Icon(
+                        Icons.insert_drive_file_rounded,
+                        size: 16,
+                        color: AppColors.primaryDeep,
+                      ),
+                      Text(
+                        badge,
+                        style: const TextStyle(
+                          fontSize: 8.5,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.primaryDeep,
+                          height: 1.1,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Flexible(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        fileName,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                              color: AppColors.textPrimary,
+                              fontWeight: FontWeight.w600,
+                            ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        '$badge • Tap to open',
+                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                              color: AppColors.textSecondary,
+                            ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                const Icon(
+                  Icons.open_in_new_rounded,
+                  size: 18,
+                  color: AppColors.primaryDeep,
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );

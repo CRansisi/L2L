@@ -11,6 +11,7 @@ import '../../core/constants/app_languages.dart';
 import '../../core/constants/app_strings.dart';
 import '../../core/router/route_names.dart';
 import '../../core/theme/app_colors.dart';
+import '../../core/utils/document_service.dart';
 import '../../core/utils/local_preferences.dart';
 import '../../core/utils/notification_feedback_service.dart';
 import '../../data/l2l_repository.dart';
@@ -323,6 +324,67 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           const SnackBar(content: Text(AppStrings.cameraUnavailable)),
         );
       }
+    }
+  }
+
+  Future<void> _pickDocumentAttachment() async {
+    final picked = await pickDocumentFile();
+    if (!mounted) {
+      return;
+    }
+    if (picked == null) {
+      if (!kIsWeb) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Document picking is currently available on web.'),
+          ),
+        );
+      }
+      return;
+    }
+    if (picked.bytes.length > maxDocumentAttachmentBytes) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Document must be 10 MB or smaller.'),
+        ),
+      );
+      return;
+    }
+    if (!_isActiveMember || _blockStatus.isBlocked) {
+      return;
+    }
+    final reply = _replyTo;
+    setState(() => _replyTo = null);
+    NotificationFeedbackService.instance.playConversationTone(
+      ref.read(settingsProvider),
+    );
+    await ref
+        .read(messagesProvider(widget.chatId).notifier)
+        .sendDocument(
+          bytes: picked.bytes,
+          fileName: picked.fileName,
+          mimeType: picked.mimeType,
+          replyToId: reply?.id,
+          replyPreview: reply?.originalText ?? reply?.text,
+        );
+    ref.invalidate(storageProvider);
+    _scrollToLatest();
+  }
+
+  Future<void> _openDocumentFromMessage(Message message) async {
+    final url = message.attachmentUrl;
+    if (url == null || url.isEmpty) {
+      return;
+    }
+    final ok = await openDocumentAttachment(
+      url: url,
+      fileName: message.attachmentFileName ?? 'document',
+      mimeType: message.attachmentMimeType,
+    );
+    if (!ok && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Unable to open this document.')),
+      );
     }
   }
 
@@ -1363,6 +1425,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                                       messages,
                                       chatName,
                                     ),
+                            onOpenDocument: message.attachmentUrl == null ||
+                                    (message.attachmentMimeType ?? '')
+                                        .startsWith('image/')
+                                ? null
+                                : () => _openDocumentFromMessage(message),
                           );
                         }
 
@@ -1478,6 +1545,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                     VoiceSnippetStatus.recording,
                 onPickPhoto: _pickPhotoAttachment,
                 onOpenCamera: _openCameraAttachment,
+                onPickDocument: _pickDocumentAttachment,
                 onShareContact: _shareContactAttachment,
                 onVoiceTap: () {
                   final voice = ref.read(voiceSnippetProvider);

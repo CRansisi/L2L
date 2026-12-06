@@ -574,6 +574,62 @@ class MessagesNotifier extends FamilyNotifier<List<Message>, String> {
     String caption = '',
     String? replyToId,
     String? replyPreview,
+  }) => _sendAttachment(
+    bytes: bytes,
+    fileName: fileName,
+    mimeType: mimeType,
+    fallbackText: '📷 Photo',
+    caption: caption,
+    replyToId: replyToId,
+    replyPreview: replyPreview,
+    upload: (repo, clientId) => repo.sendImageAttachment(
+      conversationId: arg,
+      clientMessageId: clientId,
+      bytes: bytes,
+      fileName: fileName,
+      mimeType: mimeType,
+      caption: caption,
+      replyToId: replyToId,
+    ),
+  );
+
+  /// Sends a document attachment optimistically and uploads via repository.
+  Future<void> sendDocument({
+    required Uint8List bytes,
+    required String fileName,
+    required String mimeType,
+    String caption = '',
+    String? replyToId,
+    String? replyPreview,
+  }) => _sendAttachment(
+    bytes: bytes,
+    fileName: fileName,
+    mimeType: mimeType,
+    fallbackText:
+        fileName.trim().isNotEmpty ? '📄 ${fileName.trim()}' : '📄 Document',
+    caption: caption,
+    replyToId: replyToId,
+    replyPreview: replyPreview,
+    upload: (repo, clientId) => repo.sendDocumentAttachment(
+      conversationId: arg,
+      clientMessageId: clientId,
+      bytes: bytes,
+      fileName: fileName,
+      mimeType: mimeType,
+      caption: caption,
+      replyToId: replyToId,
+    ),
+  );
+
+  Future<void> _sendAttachment({
+    required Uint8List bytes,
+    required String fileName,
+    required String mimeType,
+    required String fallbackText,
+    required Future<void> Function(L2LRepository repo, String clientId) upload,
+    String caption = '',
+    String? replyToId,
+    String? replyPreview,
   }) async {
     final repo = ref.read(repositoryProvider);
     if (repo == null) {
@@ -581,11 +637,12 @@ class MessagesNotifier extends FamilyNotifier<List<Message>, String> {
     }
     final clientId = _uuid();
     final previewUri = 'data:$mimeType;base64,${base64Encode(bytes)}';
+    final displayText = caption.trim().isNotEmpty ? caption.trim() : fallbackText;
     _outbox[clientId] = Message(
       id: clientId,
-      text: caption.trim().isNotEmpty ? caption.trim() : '📷 Photo',
+      text: displayText,
       isOutgoing: true,
-      originalText: caption.trim().isNotEmpty ? caption.trim() : '📷 Photo',
+      originalText: displayText,
       status: DeliveryStatus.sending,
       createdAt: DateTime.now(),
       replyToId: replyToId,
@@ -597,15 +654,7 @@ class MessagesNotifier extends FamilyNotifier<List<Message>, String> {
     );
     _publish();
     try {
-      await repo.sendImageAttachment(
-        conversationId: arg,
-        clientMessageId: clientId,
-        bytes: bytes,
-        fileName: fileName,
-        mimeType: mimeType,
-        caption: caption,
-        replyToId: replyToId,
-      );
+      await upload(repo, clientId);
       await reload();
     } catch (_) {
       final msg = _outbox[clientId];

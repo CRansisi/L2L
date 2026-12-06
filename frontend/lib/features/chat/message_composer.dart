@@ -10,6 +10,7 @@ class MessageComposer extends StatefulWidget {
     this.onVoiceTap,
     this.onPickPhoto,
     this.onOpenCamera,
+    this.onPickDocument,
     this.onShareContact,
     this.isRecording = false,
     super.key,
@@ -19,6 +20,7 @@ class MessageComposer extends StatefulWidget {
   final VoidCallback? onVoiceTap;
   final VoidCallback? onPickPhoto;
   final VoidCallback? onOpenCamera;
+  final VoidCallback? onPickDocument;
   final VoidCallback? onShareContact;
   final bool isRecording;
 
@@ -98,7 +100,7 @@ class _MessageComposerState extends State<MessageComposer> {
       showDragHandle: true,
       builder: (sheetContext) => SafeArea(
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+          padding: const EdgeInsets.fromLTRB(12, 4, 12, 20),
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceEvenly,
             children: [
@@ -118,6 +120,15 @@ class _MessageComposerState extends State<MessageComposer> {
                 onTap: () {
                   Navigator.pop(sheetContext);
                   widget.onOpenCamera?.call();
+                },
+              ),
+              _AttachmentOption(
+                icon: Icons.insert_drive_file_outlined,
+                label: 'Document',
+                color: const Color(0xFF5B6AD0),
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  widget.onPickDocument?.call();
                 },
               ),
               _AttachmentOption(
@@ -141,6 +152,7 @@ class _MessageComposerState extends State<MessageComposer> {
     final hasText = _controller.text.trim().isNotEmpty;
     final hasAttachments = widget.onPickPhoto != null ||
         widget.onOpenCamera != null ||
+        widget.onPickDocument != null ||
         widget.onShareContact != null;
 
     return Container(
@@ -367,7 +379,7 @@ class _AttachmentOption extends StatelessWidget {
       borderRadius: BorderRadius.circular(14),
       onTap: onTap,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
