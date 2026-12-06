@@ -239,6 +239,20 @@ class ChatsNotifier extends Notifier<List<Chat>> {
     state = _all;
   }
 
+  /// Immediately updates a conversation's avatar photo in memory.
+  void setChatAvatarLocally(String chatId, String? photoPath) {
+    final source = _all.isNotEmpty ? _all : state;
+    final clear = photoPath == null || photoPath.trim().isEmpty;
+    _all = [
+      for (final chat in source)
+        if (chat.id == chatId)
+          chat.copyWith(photoPath: photoPath, clearPhotoPath: clear)
+        else
+          chat,
+    ];
+    state = _all;
+  }
+
   /// Clears messages in a single chat on this device without affecting others.
   Future<void> clearChat(String chatId) async {
     _clearedIds.add(chatId);
@@ -288,6 +302,7 @@ class ChatsNotifier extends Notifier<List<Chat>> {
     }
     try {
       await repo.clearConversationHistory(chatId);
+
       _all = [
         for (final chat in _all)
           if (chat.id == chatId)
@@ -296,6 +311,8 @@ class ChatsNotifier extends Notifier<List<Chat>> {
             chat,
       ];
       state = _all;
+
+      ref.read(messagesProvider(chatId).notifier).clearLocalMessages();
       ref.invalidate(messagesProvider(chatId));
       await refresh();
     } catch (error) {
@@ -340,6 +357,15 @@ class MessagesNotifier extends FamilyNotifier<List<Message>, String> {
 
   @override
   List<Message> build(String arg) {
+    _debounce?.cancel();
+    _server = const [];
+    _outbox.clear();
+    _outboxPayload.clear();
+    hasMore = true;
+    _markedRead = 0;
+    _ensureRequested = false;
+    _initialLoadDone = false;
+
     final userId = ref.watch(sessionUserIdProvider).valueOrNull;
     final repo = ref.watch(repositoryProvider);
     ref.watch(chatCleanupProvider);
@@ -361,6 +387,16 @@ class MessagesNotifier extends FamilyNotifier<List<Message>, String> {
     return const [];
   }
 
+  void clearLocalMessages() {
+    _debounce?.cancel();
+    _server = const [];
+    _outbox.clear();
+    _outboxPayload.clear();
+    hasMore = false;
+    _markedRead = 0;
+    state = const [];
+  }
+
   void _scheduleReload() {
     _debounce?.cancel();
     _debounce = Timer(const Duration(milliseconds: 250), reload);
@@ -376,7 +412,11 @@ class MessagesNotifier extends FamilyNotifier<List<Message>, String> {
     final visibleServer = hideMessages
         ? const <Message>[]
         : _server
-            .where((m) => m.sequence > cutoff && !hiddenIds.contains(m.id))
+            .where(
+              (m) =>
+                  (m.sequence > cutoff || (cutoff == 0 && m.isSystemEvent)) &&
+                  !hiddenIds.contains(m.id),
+            )
             .toList();
 
     final serverClientIds = visibleServer
@@ -390,6 +430,18 @@ class MessagesNotifier extends FamilyNotifier<List<Message>, String> {
     ];
   }
 
+  List<Message> _mergeTimeline(List<Message> a, List<Message> b) {
+    final byKey = <(bool, String), Message>{};
+    for (final item in a) {
+      byKey[(item.isSystemEvent, item.id)] = item;
+    }
+    for (final item in b) {
+      byKey[(item.isSystemEvent, item.id)] = item;
+    }
+    final merged = byKey.values.toList()..sort(L2LRepository.compareTimelineItems);
+    return merged;
+  }
+
   Future<void> reload() async {
     final repo = ref.read(repositoryProvider);
     if (repo == null || !repo.isSignedIn) {
@@ -397,12 +449,20 @@ class MessagesNotifier extends FamilyNotifier<List<Message>, String> {
     }
     try {
       final latest = await repo.fetchMessages(arg);
-      // Keep any older pages already loaded.
-      final loadedOlder = _server.where(
-          (m) => latest.isEmpty || m.sequence < latest.first.sequence);
-      _server = [...loadedOlder, ...latest];
-      if (_server.length < L2LRepository.pageSize) {
+      if (latest.isEmpty) {
+        _server = const [];
         hasMore = false;
+      } else {
+        final normalLatest = latest.where((m) => !m.isSystemEvent).toList();
+        final firstLatestSeq = latest.first.sequence;
+        // Keep any older pages already loaded.
+        final loadedOlder =
+            _server.where((m) => m.sequence < firstLatestSeq).toList();
+        _server = _mergeTimeline(loadedOlder, latest);
+        if (normalLatest.length < L2LRepository.pageSize &&
+            latest.length < L2LRepository.pageSize) {
+          hasMore = false;
+        }
       }
       _publish();
       await _syncReceiptsAndTranslations(repo);
@@ -412,7 +472,8 @@ class MessagesNotifier extends FamilyNotifier<List<Message>, String> {
   }
 
   Future<void> _syncReceiptsAndTranslations(L2LRepository repo) async {
-    final incoming = _server.where((m) => !m.isOutgoing).toList();
+    final incoming =
+        _server.where((m) => !m.isOutgoing && !m.isSystemEvent).toList();
     if (incoming.isNotEmpty) {
       final latestSequence = incoming.last.sequence;
       if (latestSequence > _markedRead) {
@@ -463,16 +524,27 @@ class MessagesNotifier extends FamilyNotifier<List<Message>, String> {
     if (repo == null || _server.isEmpty || !hasMore) {
       return;
     }
+    final normal = _server.where((m) => !m.isSystemEvent).toList();
+    if (normal.isEmpty) {
+      hasMore = false;
+      return;
+    }
     final older =
-        await repo.fetchMessages(arg, beforeSequence: _server.first.sequence);
-    if (older.length < L2LRepository.pageSize) {
+        await repo.fetchMessages(arg, beforeSequence: normal.first.sequence);
+    final olderNormalCount = older.where((m) => !m.isSystemEvent).length;
+    if (olderNormalCount < L2LRepository.pageSize) {
       hasMore = false;
     }
-    _server = [...older, ..._server];
+    _server = _mergeTimeline(older, _server);
     _publish();
   }
 
-  Future<void> send(String text, {String? replyToId, String? replyPreview}) async {
+  Future<void> send(
+    String text, {
+    String? replyToId,
+    String? replyPreview,
+    String? replyToSenderName,
+  }) async {
     final repo = ref.read(repositoryProvider);
     if (repo == null) {
       return;
@@ -488,6 +560,7 @@ class MessagesNotifier extends FamilyNotifier<List<Message>, String> {
       createdAt: DateTime.now(),
       replyToId: replyToId,
       replyPreview: replyPreview,
+      replyToSenderName: replyToSenderName,
       sequence: 1 << 30,
     );
     _publish();

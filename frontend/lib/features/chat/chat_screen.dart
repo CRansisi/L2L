@@ -32,6 +32,7 @@ import 'message_bubble.dart';
 import 'message_composer.dart';
 import 'photo_send_preview_screen.dart';
 import 'photo_viewer_screen.dart';
+import 'system_event_bubble.dart';
 import 'typing_indicator.dart';
 import 'voice_snippet_panel.dart';
 
@@ -144,15 +145,33 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     NotificationFeedbackService.instance.playConversationTone(
       ref.read(settingsProvider),
     );
+
+    final replySenderName = reply == null
+        ? null
+        : (reply.isOutgoing
+            ? AppStrings.you
+            : ((reply.senderName?.trim().isNotEmpty ?? false)
+                ? reply.senderName!.trim()
+                : (reply.senderPhone?.trim().isNotEmpty ?? false)
+                    ? reply.senderPhone!.trim()
+                    : null));
+
+    final replyPreviewText = reply == null
+        ? null
+        : (reply.text.isNotEmpty ? reply.text : reply.originalText);
+
     ref
         .read(messagesProvider(widget.chatId).notifier)
         .send(
           text,
           replyToId: reply?.id,
-          replyPreview: reply?.originalText ?? reply?.text,
+          replyPreview: replyPreviewText,
+          replyToSenderName: replySenderName,
         );
+
     _scrollToLatest();
   }
+
 
   Future<void> _confirmAndSendPhotos(List<PendingPhotoItem> items) async {
     if (items.isEmpty || !mounted) {
@@ -1203,70 +1222,91 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                         ),
                       ],
                     ),
+
                   ),
                 ),
               ),
             Expanded(
-              child:
-                  messages.isEmpty && !isTyping
-                      ? const EmptyState(
-                        message: AppStrings.noMessages,
-                        icon: Icons.chat_bubble_outline,
-                      )
-                      : ListView.builder(
-                        reverse: true,
-                        controller: _scrollController,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 10,
-                        ),
-                        itemCount:
-                            headerCount + messages.length + (isTyping ? 1 : 0),
-                        itemBuilder: (context, index) {
-                          var cursor = index;
-                          if (isTyping) {
-                            if (cursor == 0) {
-                              return const TypingIndicator();
-                            }
-                            cursor -= 1;
+              child: messages.isEmpty && !isTyping
+                  ? const EmptyState(
+                      message: AppStrings.noMessages,
+                      icon: Icons.chat_bubble_outline,
+                    )
+                  : ListView.builder(
+                      reverse: true,
+                      controller: _scrollController,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 10,
+                      ),
+                      itemCount:
+                          headerCount + messages.length + (isTyping ? 1 : 0),
+                      itemBuilder: (context, index) {
+                        var cursor = index;
+
+                        if (isTyping) {
+                          if (cursor == 0) {
+                            return const TypingIndicator();
                           }
-                          if (showLoadEarlier && cursor == messages.length) {
-                            return TextButton(
-                              onPressed: notifier.loadOlder,
-                              child: const Text(AppStrings.loadEarlier),
-                            );
-                          }
-                          final i = messages.length - 1 - cursor;
-                          final message = messages[i];
-                          final previous = i > 0 ? messages[i - 1] : null;
-                          final msgDate = message.createdAt?.toLocal();
-                          final prevDate = previous?.createdAt?.toLocal();
-                          final showDatePill =
-                              msgDate != null &&
-                              (prevDate == null ||
-                                  msgDate.year != prevDate.year ||
-                                  msgDate.month != prevDate.month ||
-                                  msgDate.day != prevDate.day);
-                          final sameSenderAsPrevious =
-                              previous != null &&
-                              !showDatePill &&
-                              !previous.isOutgoing &&
-                              !message.isOutgoing &&
-                              ((message.senderId != null &&
-                                      previous.senderId != null)
-                                  ? message.senderId == previous.senderId
-                                  : (message.senderName?.isNotEmpty ?? false) &&
-                                      message.senderName ==
-                                          previous.senderName);
-                          final showSenderHeader =
-                              isGroup &&
-                              !message.isOutgoing &&
-                              !sameSenderAsPrevious;
+                          cursor -= 1;
+                        }
+
+                        if (showLoadEarlier && cursor == messages.length) {
+                          return TextButton(
+                            onPressed: notifier.loadOlder,
+                            child: const Text(AppStrings.loadEarlier),
+                          );
+                        }
+
+                        final i = messages.length - 1 - cursor;
+                        final message = messages[i];
+                        final previous = i > 0 ? messages[i - 1] : null;
+
+                        final msgDate = message.createdAt?.toLocal();
+                        final prevDate = previous?.createdAt?.toLocal();
+
+                        final showDatePill = msgDate != null &&
+                            (prevDate == null ||
+                                msgDate.year != prevDate.year ||
+                                msgDate.month != prevDate.month ||
+                                msgDate.day != prevDate.day);
+
+                        final sameSenderAsPrevious = previous != null &&
+                            !previous.isSystemEvent &&
+                            !message.isSystemEvent &&
+                            !showDatePill &&
+                            !previous.isOutgoing &&
+                            !message.isOutgoing &&
+                            ((message.senderId != null &&
+                                    previous.senderId != null)
+                                ? message.senderId == previous.senderId
+                                : (message.senderName?.isNotEmpty ?? false) &&
+                                    message.senderName ==
+                                        previous.senderName);
+
+                        final showSenderHeader = isGroup &&
+                            !message.isSystemEvent &&
+                            !message.isOutgoing &&
+                            !sameSenderAsPrevious;
+
+                        final Widget bubble;
+
+                        if (message.isSystemEvent) {
+                          bubble = SystemEventBubble(
+                            key: ValueKey('event:${message.id}'),
+                            message: message,
+                            currentUserId: currentUserId,
+                            compactMode: settings.compactMode,
+                          );
+                        } else {
                           final messageKey = _messageKeys.putIfAbsent(
                             message.id,
-                            () => GlobalKey(debugLabel: 'msg_${message.id}'),
+                            () => GlobalKey(
+                              debugLabel: 'msg_${message.id}',
+                            ),
                           );
-                          final bubble = MessageBubble(
+
+                          bubble = MessageBubble(
                             key: messageKey,
                             message: message,
                             isGroup: isGroup,
@@ -1283,7 +1323,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                             isSelected: _selectedIds.contains(message.id),
                             isStarred: _starredIds.contains(message.id),
                             isPinned: _pinnedMessageId == message.id,
-                            isHighlighted: _highlightedMessageId == message.id,
+                            isHighlighted:
+                                _highlightedMessageId == message.id,
                             onTap: () => _toggleSelect(message),
                             onLongPress: () => _toggleSelect(message),
                             onReplyTap: message.replyToId == null
@@ -1292,59 +1333,64 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                                       message.replyToId!,
                                       messages,
                                     ),
-                            onReply:
-                                !_isActiveMember ||
-                                        _blockStatus.isBlocked ||
-                                        message.status ==
-                                            DeliveryStatus.sending ||
-                                        message.status == DeliveryStatus.failed
-                                    ? null
-                                    : () => setState(() => _replyTo = message),
+                            onReply: !_isActiveMember ||
+                                    _blockStatus.isBlocked ||
+                                    message.status ==
+                                        DeliveryStatus.sending ||
+                                    message.status == DeliveryStatus.failed
+                                ? null
+                                : () => setState(
+                                      () => _replyTo = message,
+                                    ),
                             onReport: () => _report(message),
                             onRetryTranslation:
                                 message.translationId == null
                                     ? null
                                     : () async {
-                                      await ref
-                                          .read(repositoryProvider)
-                                          ?.retryTranslation(
-                                            message.translationId!,
-                                          );
-                                      await notifier.reload();
-                                    },
-                            onRetrySend: () => notifier.retrySend(message.id),
-                            onOpenPhoto:
-                                message.attachmentUrl == null
-                                    ? null
-                                    : () => _openPhotoGalleryFromMessage(
+                                        await ref
+                                            .read(repositoryProvider)
+                                            ?.retryTranslation(
+                                              message.translationId!,
+                                            );
+                                        await notifier.reload();
+                                      },
+                            onRetrySend: () =>
+                                notifier.retrySend(message.id),
+                            onOpenPhoto: message.attachmentUrl == null
+                                ? null
+                                : () => _openPhotoGalleryFromMessage(
                                       message,
                                       messages,
                                       chatName,
                                     ),
                           );
-                          final pinTargetIds =
-                              pinPillsAfterIndex[i] ?? const <String>[];
-                          if (!showDatePill && pinTargetIds.isEmpty) {
-                            return bubble;
-                          }
-                          return Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              if (showDatePill)
-                                _DateSeparatorPill(
-                                  label: _formatDateHeader(msgDate),
-                                ),
-                              bubble,
-                              for (final targetId in pinTargetIds)
-                                _PinnedEventPill(
-                                  onTap:
-                                      () => _jumpToMessage(targetId, messages),
-                                ),
-                            ],
-                          );
-                        },
-                      ),
+                        }
+
+                        final pinTargetIds =
+                            pinPillsAfterIndex[i] ?? const <String>[];
+
+                        if (!showDatePill && pinTargetIds.isEmpty) {
+                          return bubble;
+                        }
+
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (showDatePill)
+                              _DateSeparatorPill(
+                                label: _formatDateHeader(msgDate),
+                              ),
+                            bubble,
+                            for (final targetId in pinTargetIds)
+                              _PinnedEventPill(
+                                onTap: () =>
+                                    _jumpToMessage(targetId, messages),
+                              ),
+                          ],
+                        );
+                      },
+                    ),
             ),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
@@ -1356,28 +1402,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                 textAlign: TextAlign.center,
               ),
             ),
-            if (_replyTo != null && _isActiveMember && !_blockStatus.isBlocked)
-              Container(
-                color: AppColors.secondarySurface,
-                child: ListTile(
-                  dense: true,
-                  leading: const Icon(Icons.reply, color: AppColors.primary),
-                  title: Text(
-                    '${AppStrings.replyingTo} ${_replyTo!.isOutgoing ? '' : (_replyTo!.senderName ?? '')}'
-                        .trim(),
-                  ),
-                  subtitle: Text(
-                    _replyTo!.originalText ?? _replyTo!.text,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  trailing: IconButton(
-                    tooltip: AppStrings.cancel,
-                    onPressed: () => setState(() => _replyTo = null),
-                    icon: const Icon(Icons.close),
-                  ),
-                ),
-              ),
+            if (_replyTo != null &&
+              _isActiveMember &&
+              !_blockStatus.isBlocked)
+            _ReplyComposerBanner(
+              message: _replyTo!,
+              onCancel: () => setState(() => _replyTo = null),
+            ),
             if (isGroup && !_isActiveMember)
               SafeArea(
                 top: false,
@@ -1517,17 +1548,16 @@ String _buildGroupHeaderSubtitle({
   return names.join(', ');
 }
 
+
 String _formatDateHeader(DateTime localDate) {
   final now = DateTime.now();
   final today = DateTime(now.year, now.month, now.day);
   final target = DateTime(localDate.year, localDate.month, localDate.day);
   final diff = today.difference(target).inDays;
-  if (diff == 0) {
-    return 'Today';
-  }
-  if (diff == 1) {
-    return 'Yesterday';
-  }
+
+  if (diff == 0) return 'Today';
+  if (diff == 1) return 'Yesterday';
+
   if (diff > 1 && diff < 7) {
     const weekdays = [
       'Monday',
@@ -1540,20 +1570,12 @@ String _formatDateHeader(DateTime localDate) {
     ];
     return weekdays[target.weekday - 1];
   }
+
   const months = [
-    'Jan',
-    'Feb',
-    'Mar',
-    'Apr',
-    'May',
-    'Jun',
-    'Jul',
-    'Aug',
-    'Sep',
-    'Oct',
-    'Nov',
-    'Dec',
+    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
   ];
+
   final day = target.day.toString().padLeft(2, '0');
   return '$day ${months[target.month - 1]} ${target.year}';
 }
@@ -1575,7 +1597,10 @@ class _PinnedEventPill extends StatelessWidget {
             onTap: onTap,
             borderRadius: BorderRadius.circular(12),
             child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+              padding: const EdgeInsets.symmetric(
+                horizontal: 14,
+                vertical: 6,
+              ),
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(12),
                 border: Border.all(color: AppColors.border),
@@ -1654,11 +1679,97 @@ class _ReceiptTimeRow extends StatelessWidget {
         const Spacer(),
         Text(
           timeText,
-          style: Theme.of(
-            context,
-          ).textTheme.bodySmall?.copyWith(color: AppColors.textSecondary),
+          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+            color: AppColors.textSecondary,
+          ),
         ),
       ],
     );
   }
 }
+
+class _ReplyComposerBanner extends StatelessWidget {
+  const _ReplyComposerBanner({
+    required this.message,
+    required this.onCancel,
+  });
+
+  final Message message;
+  final VoidCallback onCancel;
+
+  @override
+  Widget build(BuildContext context) {
+    final senderLabel = message.isOutgoing
+        ? AppStrings.you
+        : ((message.senderName?.trim().isNotEmpty ?? false)
+            ? message.senderName!.trim()
+            : (message.senderPhone?.trim().isNotEmpty ?? false)
+                ? message.senderPhone!.trim()
+                : AppStrings.replyingTo);
+
+    final body = message.text.isNotEmpty
+        ? message.text
+        : (message.originalText ?? '');
+
+    return Container(
+      decoration: const BoxDecoration(
+        color: AppColors.mainSurface,
+        border: Border(top: BorderSide(color: AppColors.border)),
+      ),
+      padding: const EdgeInsets.fromLTRB(12, 8, 6, 6),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: Container(
+              padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+              decoration: BoxDecoration(
+                color: AppColors.secondarySurface,
+                borderRadius: BorderRadius.circular(10),
+                border: const Border(
+                  left: BorderSide(color: AppColors.primary, width: 3.5),
+                ),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    senderLabel,
+                    style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                      color: AppColors.primaryDeep,
+                      fontWeight: FontWeight.w700,
+                      fontSize: 12.5,
+                    ),
+                  ),
+                  if (body.isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxHeight: 110),
+                      child: SingleChildScrollView(
+                        child: Text(
+                          body,
+                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: AppColors.textPrimary.withValues(alpha: 0.88),
+                            fontSize: 13,
+                            height: 1.32,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          IconButton(
+            tooltip: AppStrings.cancel,
+            onPressed: onCancel,
+            icon: const Icon(Icons.close, color: AppColors.textSecondary),
+          ),
+        ],
+      ),
+    );
+  }
+}
+

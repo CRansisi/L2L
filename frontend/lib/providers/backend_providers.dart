@@ -29,3 +29,7 @@ final sessionUserIdProvider = StreamProvider<String?>((ref) async* {
     }
   }
 });
+
+/// Holds a group invite token captured before onboarding completes so the user
+/// is routed directly to the join confirmation screen once signed in.
+final pendingInviteTokenProvider = StateProvider<String?>((ref) => null);

@@ -16,6 +16,7 @@ class TranslatedText extends StatelessWidget {
     this.showTranslationLabel = true,
     this.isPending = false,
     this.onRetry,
+    this.trailingFooter,
     super.key,
   });
 
@@ -30,6 +31,7 @@ class TranslatedText extends StatelessWidget {
   final bool showTranslationLabel;
   final bool isPending;
   final VoidCallback? onRetry;
+  final Widget? trailingFooter;
 
   @override
   Widget build(BuildContext context) {
@@ -43,17 +45,64 @@ class TranslatedText extends StatelessWidget {
     final primaryText = showTranslation ? translatedText : originalText;
     final canShowOriginal =
         showTranslation && showOriginal && originalText.isNotEmpty;
+    final hasMeta = !isPending &&
+        !hasFailed &&
+        ((showTranslationLabel && sourceLanguage.isNotEmpty) ||
+            originalText.isNotEmpty);
+    final footerGoesOnMetaRow =
+        trailingFooter != null && hasMeta && !canShowOriginal && !isUncertain;
+
+    final metaWrap = hasMeta
+        ? Wrap(
+            spacing: 8,
+            runSpacing: 2,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              if (showTranslationLabel && sourceLanguage.isNotEmpty)
+                Text(
+                  AppStrings.translatedFrom.replaceFirst(
+                    '{language}',
+                    sourceLanguage,
+                  ),
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: AppColors.textSecondary,
+                        fontSize: 12,
+                      ),
+                ),
+              if (originalText.isNotEmpty)
+                GestureDetector(
+                  onTap: onToggleOriginal,
+                  child: Text(
+                    showOriginal
+                        ? AppStrings.hideOriginal
+                        : AppStrings.showOriginal,
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                          color: AppColors.primaryDeep,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                          decoration: TextDecoration.underline,
+                          decorationColor: AppColors.primaryDeep,
+                        ),
+                  ),
+                ),
+            ],
+          )
+        : null;
 
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (primaryText.isNotEmpty)
-          SelectableText(primaryText, style: textStyle)
-        else
-          Text(AppStrings.noOriginalAvailable, style: textStyle),
+        Align(
+          alignment: Alignment.centerLeft,
+          widthFactor: 1.0,
+          child: primaryText.isNotEmpty
+              ? SelectableText(primaryText, style: textStyle)
+              : Text(AppStrings.noOriginalAvailable, style: textStyle),
+        ),
         if (isPending)
           Padding(
-            padding: const EdgeInsets.only(top: 6),
+            padding: const EdgeInsets.only(top: 4),
             child: Text(
               AppStrings.translating,
               style: Theme.of(context).textTheme.labelSmall,
@@ -61,7 +110,7 @@ class TranslatedText extends StatelessWidget {
           )
         else if (hasFailed) ...[
           Padding(
-            padding: const EdgeInsets.only(top: 6),
+            padding: const EdgeInsets.only(top: 4),
             child: Text(
               AppStrings.translationFailed,
               style: Theme.of(context)
@@ -71,49 +120,58 @@ class TranslatedText extends StatelessWidget {
             ),
           ),
           if (onRetry != null)
-            TextButton(
-              onPressed: onRetry,
-              style: const ButtonStyle(
-                minimumSize: WidgetStatePropertyAll(Size(48, 36)),
-                padding: WidgetStatePropertyAll(EdgeInsets.zero),
-                alignment: Alignment.centerLeft,
+            Align(
+              alignment: Alignment.centerLeft,
+              widthFactor: 1.0,
+              child: TextButton(
+                onPressed: onRetry,
+                style: const ButtonStyle(
+                  minimumSize: WidgetStatePropertyAll(Size(48, 34)),
+                  padding: WidgetStatePropertyAll(EdgeInsets.zero),
+                  alignment: Alignment.centerLeft,
+                ),
+                child: const Text(AppStrings.retry),
               ),
-              child: const Text(AppStrings.retry),
             ),
-        ] else if (originalText.isNotEmpty) ...[
-          const SizedBox(height: 6),
-          GestureDetector(
-            onTap: onToggleOriginal,
-            child: Text(
-              showOriginal
-                  ? AppStrings.hideOriginal
-                  : AppStrings.showOriginal,
-              style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                    color: AppColors.primaryDeep,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w500,
-                    decoration: TextDecoration.underline,
-                    decorationColor: AppColors.primaryDeep,
-                  ),
+        ] else if (metaWrap != null) ...[
+          const SizedBox(height: 4),
+          if (footerGoesOnMetaRow)
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Flexible(child: metaWrap),
+                const SizedBox(width: 10),
+                trailingFooter!,
+              ],
+            )
+          else
+            Align(
+              alignment: Alignment.centerLeft,
+              widthFactor: 1.0,
+              child: metaWrap,
             ),
-          ),
         ],
         if (canShowOriginal) ...[
           const Padding(
-            padding: EdgeInsets.symmetric(vertical: 8),
+            padding: EdgeInsets.symmetric(vertical: 6),
             child: _DashedDivider(color: AppColors.border),
           ),
-          SelectableText(
-            originalText,
-            style: textStyle?.copyWith(
-              color: AppColors.textSecondary,
+          Align(
+            alignment: Alignment.centerLeft,
+            widthFactor: 1.0,
+            child: SelectableText(
+              originalText,
+              style: textStyle?.copyWith(
+                color: AppColors.textSecondary,
+              ),
             ),
           ),
         ],
         if (isUncertain)
           Container(
-            margin: const EdgeInsets.only(top: 6),
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            margin: const EdgeInsets.only(top: 5),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
             decoration: BoxDecoration(
               color: AppColors.warningBackground,
               borderRadius: BorderRadius.circular(8),
@@ -124,6 +182,14 @@ class TranslatedText extends StatelessWidget {
                   .textTheme
                   .labelSmall
                   ?.copyWith(color: AppColors.warningText),
+            ),
+          ),
+        if (trailingFooter != null && !footerGoesOnMetaRow)
+          Padding(
+            padding: const EdgeInsets.only(top: 3),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [trailingFooter!],
             ),
           ),
       ],
@@ -140,8 +206,10 @@ class _DashedDivider extends StatelessWidget {
   Widget build(BuildContext context) {
     return SizedBox(
       height: 1,
-      width: double.infinity,
-      child: CustomPaint(painter: _DashedLinePainter(color)),
+      child: CustomPaint(
+        size: const Size(0, 1),
+        painter: _DashedLinePainter(color),
+      ),
     );
   }
 }

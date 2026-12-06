@@ -19,6 +19,7 @@ class GroupMember {
     required this.userId,
     required this.name,
     required this.role,
+    this.phone,
     this.avatarUrl,
     this.preferredLanguage,
   });
@@ -26,6 +27,7 @@ class GroupMember {
   final String userId;
   final String name;
   final String role;
+  final String? phone;
   final String? avatarUrl;
   final String? preferredLanguage;
 }
@@ -120,6 +122,36 @@ class ChatLinkItem {
   final String url;
   final String messageText;
   final DateTime? createdAt;
+class GroupInviteLink {
+  const GroupInviteLink({
+    required this.token,
+    this.createdAt,
+    this.expiresAt,
+  });
+
+  final String token;
+  final DateTime? createdAt;
+  final DateTime? expiresAt;
+}
+
+class GroupInvitePreview {
+  const GroupInvitePreview({
+    required this.conversationId,
+    required this.name,
+    required this.memberCount,
+    required this.isMember,
+    this.description,
+    this.avatarUrl,
+    this.expiresAt,
+  });
+
+  final String conversationId;
+  final String name;
+  final int memberCount;
+  final bool isMember;
+  final String? description;
+  final String? avatarUrl;
+  final DateTime? expiresAt;
 }
 
 /// All Supabase access lives here so screens and providers stay backend-agnostic.
@@ -886,7 +918,7 @@ class L2LRepository {
     final rows = await _client
         .from('conversation_members')
         .select(
-          'user_id, role, profile:profiles(display_name, avatar_url, preferred_language)',
+          'user_id, role, profile:profiles(display_name, phone, avatar_url, preferred_language)',
         )
         .eq('conversation_id', conversationId)
         .isFilter('left_at', null);
@@ -897,6 +929,7 @@ class L2LRepository {
         userId: row['user_id'] as String,
         name: (profile?['display_name'] as String?) ?? '',
         role: row['role'] as String,
+        phone: profile?['phone'] as String?,
         avatarUrl: profile?['avatar_url'] as String?,
         preferredLanguage: profile?['preferred_language'] as String?,
       );
@@ -907,11 +940,13 @@ class L2LRepository {
     required String conversationId,
     required String name,
     String? description,
+    String? avatarUrl,
   }) =>
       _client.rpc('update_group', params: {
         'p_conversation_id': conversationId,
         'p_name': name,
         if (description != null) 'p_description': description,
+        if (avatarUrl != null) 'p_avatar_url': avatarUrl,
       });
 
   Future<void> groupAdd(String conversationId, List<String> userIds) =>
@@ -942,6 +977,125 @@ class L2LRepository {
         'clear_conversation_history',
         params: {'p_conversation_id': conversationId},
       );
+
+  static String buildInviteUrl(String token, {Uri? baseUri}) {
+    final encoded = Uri.encodeComponent(token.trim());
+    final base = baseUri ?? Uri.base;
+    if (base.scheme == 'http' || base.scheme == 'https') {
+      return Uri(
+        scheme: base.scheme,
+        host: base.host,
+        port: base.hasPort ? base.port : null,
+        path: base.path.isEmpty ? '/' : base.path,
+        fragment: '/join/$encoded',
+      ).toString();
+    }
+    return 'https://link2lanka.app/#/join/$encoded';
+  }
+
+  static final _validInviteTokenPattern = RegExp(r'^[A-Za-z0-9_-]+$');
+  static final _invitePathPattern =
+      RegExp(r'(?:^|[#/])join/([^/?#\s]+)', caseSensitive: false);
+
+  static String? extractInviteToken(String rawInput) {
+    final trimmed = rawInput.trim();
+    if (trimmed.isEmpty) {
+      return null;
+    }
+    String candidate;
+    final match = _invitePathPattern.firstMatch(trimmed);
+    if (match != null) {
+      final rawSegment = (match.group(1) ?? '').trim();
+      if (rawSegment.isEmpty) {
+        return null;
+      }
+      try {
+        candidate = Uri.decodeComponent(rawSegment).trim();
+      } catch (_) {
+        return null;
+      }
+    } else {
+      candidate = trimmed;
+    }
+    if (!_validInviteTokenPattern.hasMatch(candidate)) {
+      return null;
+    }
+    return candidate;
+  }
+
+  Future<GroupInviteLink> getOrCreateGroupInvite(
+    String conversationId, {
+    bool reset = false,
+  }) async {
+    final raw = await _client.rpc(
+      'get_or_create_group_invite',
+      params: {
+        'p_conversation_id': conversationId,
+        'p_force_reset': reset,
+      },
+    );
+    final first = raw is List ? (raw.isEmpty ? null : raw.first) : raw;
+    if (first is! Map) {
+      throw const FormatException('Invalid group invite response');
+    }
+    final row = first.cast<String, dynamic>();
+    final token = row['token'];
+    if (token is! String || token.trim().isEmpty) {
+      throw const FormatException('Missing group invite token');
+    }
+    return GroupInviteLink(
+      token: token,
+      createdAt: row['created_at'] == null
+          ? null
+          : DateTime.tryParse(row['created_at'] as String),
+      expiresAt: row['expires_at'] == null
+          ? null
+          : DateTime.tryParse(row['expires_at'] as String),
+    );
+  }
+
+  Future<void> revokeGroupInvite(String conversationId) => _client.rpc(
+        'revoke_group_invite',
+        params: {'p_conversation_id': conversationId},
+      );
+
+  Future<GroupInvitePreview> getGroupInviteInfo(String token) async {
+    final raw = await _client.rpc(
+      'get_group_invite_info',
+      params: {'p_token': token.trim()},
+    );
+    final first = raw is List ? (raw.isEmpty ? null : raw.first) : raw;
+    if (first is! Map) {
+      throw const FormatException('Invalid group invite preview response');
+    }
+    final row = first.cast<String, dynamic>();
+    final conversationId = row['conversation_id'];
+    if (conversationId is! String || conversationId.trim().isEmpty) {
+      throw const FormatException('Missing group conversation id');
+    }
+    return GroupInvitePreview(
+      conversationId: conversationId,
+      name: (row['name'] as String?) ?? '',
+      description: row['description'] as String?,
+      avatarUrl: row['avatar_url'] as String?,
+      memberCount: (row['member_count'] as num?)?.toInt() ?? 0,
+      isMember: row['is_member'] as bool? ?? false,
+      expiresAt: row['expires_at'] == null
+          ? null
+          : DateTime.tryParse(row['expires_at'] as String),
+    );
+  }
+
+  Future<String> joinGroupByInvite(String token) async {
+    final id = await _client.rpc(
+      'join_group_by_invite',
+      params: {'p_token': token.trim()},
+    );
+    if (id is! String || id.trim().isEmpty) {
+      throw const FormatException('Invalid joined conversation id');
+    }
+    return id;
+  }
 
   Future<void> setFavourite(String conversationId, bool value) => _client
       .from('conversation_members')
@@ -1425,6 +1579,97 @@ class L2LRepository {
 
   static const pageSize = 40;
 
+  static int compareTimelineItems(Message a, Message b) {
+    final seqCmp = a.sequence.compareTo(b.sequence);
+    if (seqCmp != 0) {
+      return seqCmp;
+    }
+    if (a.isSystemEvent != b.isSystemEvent) {
+      return a.isSystemEvent ? 1 : -1;
+    }
+    final timeA = a.createdAt;
+    final timeB = b.createdAt;
+    if (timeA != null && timeB != null) {
+      final timeCmp = timeA.compareTo(timeB);
+      if (timeCmp != 0) {
+        return timeCmp;
+      }
+    }
+    return a.id.compareTo(b.id);
+  }
+
+  Future<List<Message>> fetchGroupEvents(
+    String conversationId, {
+    int? minSequence,
+    int? beforeSequence,
+    int limit = pageSize,
+  }) async {
+    try {
+      var query = _client.from('group_events').select(
+            'id, event_type, actor_id, target_user_id, conversation_sequence, '
+            'metadata, created_at, '
+            'actor:profiles!group_events_actor_id_fkey(display_name), '
+            'target:profiles!group_events_target_user_id_fkey(display_name)',
+          ).eq('conversation_id', conversationId);
+      if (minSequence != null) {
+        query = query.gte('conversation_sequence', minSequence);
+      }
+      if (beforeSequence != null) {
+        query = query.lt('conversation_sequence', beforeSequence);
+      }
+      final rows = await query
+          .order('conversation_sequence', ascending: false)
+          .order('created_at', ascending: false)
+          .limit(limit) as List;
+
+      return rows.map((dynamic r) {
+        final row = r as Map<String, dynamic>;
+        final rawMeta = row['metadata'];
+        final metadata = rawMeta is Map
+            ? rawMeta.cast<String, dynamic>()
+            : const <String, dynamic>{};
+        final actorMap = row['actor'] as Map?;
+        final targetMap = row['target'] as Map?;
+        final msg = Message(
+          id: row['id'] as String,
+          text: '',
+          isOutgoing: false,
+          type: MessageType.system,
+          sequence: (row['conversation_sequence'] as num?)?.toInt() ?? 0,
+          createdAt: DateTime.tryParse(row['created_at'] as String? ?? ''),
+          eventType: row['event_type'] as String?,
+          eventActorId: row['actor_id'] as String?,
+          eventActorName: actorMap?['display_name'] as String?,
+          eventTargetUserId: row['target_user_id'] as String?,
+          eventTargetName: targetMap?['display_name'] as String?,
+          eventMetadata: metadata,
+        );
+        return Message(
+          id: msg.id,
+          text: msg.formatSystemEvent(currentUserId: userId),
+          isOutgoing: false,
+          type: MessageType.system,
+          sequence: msg.sequence,
+          createdAt: msg.createdAt,
+          eventType: msg.eventType,
+          eventActorId: msg.eventActorId,
+          eventActorName: msg.eventActorName,
+          eventTargetUserId: msg.eventTargetUserId,
+          eventTargetName: msg.eventTargetName,
+          eventMetadata: msg.eventMetadata,
+        );
+      }).toList();
+    } on PostgrestException catch (error) {
+      final text = '${error.code ?? ''} ${error.message}'.toLowerCase();
+      if (error.code == 'PGRST205' ||
+          error.code == '42P01' ||
+          text.contains('group_events')) {
+        return const [];
+      }
+      rethrow;
+    }
+  }
+
   /// Loads one page of messages (newest first by sequence), mapped for the
   /// signed-in reader: translation in their language/style, original kept.
   Future<List<Message>> fetchMessages(
@@ -1465,7 +1710,12 @@ class L2LRepository {
     if (missing.isNotEmpty) {
       final extra = await _client
           .from('messages')
-          .select('id, original_text')
+          .select(
+            'id, sender_id, original_text, revision, '
+            'sender:profiles(display_name, phone), '
+            'message_translations(target_language, translation_style, '
+            'translation_status, translated_text, message_revision)',
+          )
           .inFilter('id', missing.toList()) as List;
       for (final r in extra) {
         byId[(r as Map<String, dynamic>)['id'] as String] = r;
@@ -1494,23 +1744,61 @@ class L2LRepository {
       final translated = tr?['translated_text'] as String?;
       final completed = status == 'completed' && (translated?.isNotEmpty ?? false);
       final replyId = row['reply_to_message_id'] as String?;
-      final replyOriginal = replyId == null
-          ? null
-          : (byId[replyId]?['original_text'] as String?);
+      final replyRow = replyId == null ? null : byId[replyId];
+      String? replyPreview;
+      String? replyToSenderName;
+      if (replyRow != null) {
+        final replyMine = replyRow['sender_id'] == userId;
+        final replySenderMap = replyRow['sender'] as Map?;
+        final rawSenderName =
+            ((replySenderMap?['display_name'] as String?) ?? '').trim();
+        final rawSenderPhone =
+            ((replySenderMap?['phone'] as String?) ?? '').trim();
+        replyToSenderName = replyMine
+            ? 'You'
+            : (rawSenderName.isNotEmpty
+                ? rawSenderName
+                : (rawSenderPhone.isNotEmpty ? rawSenderPhone : null));
+
+        final replyOrig = (replyRow['original_text'] as String?) ?? '';
+        final replyRev = (replyRow['revision'] as int?) ?? 1;
+        final replyTranslations = (replyRow['message_translations'] as List?)
+                ?.cast<Map<String, dynamic>>() ??
+            const [];
+        String? replyTranslated;
+        if (!replyMine) {
+          for (final t in replyTranslations) {
+            if (t['target_language'] == lang &&
+                t['translation_style'] == style &&
+                t['message_revision'] == replyRev &&
+                t['translation_status'] == 'completed') {
+              final cand = t['translated_text'] as String?;
+              if (cand != null && cand.isNotEmpty) {
+                replyTranslated = cand;
+              }
+            }
+          }
+        }
+        replyPreview = replyTranslated ?? replyOrig;
+      }
+
 
       String? attId;
       String? attUrl;
       String? attMime;
       String? attName;
+
       final attachments = (row['message_attachments'] as List?)
               ?.cast<Map<String, dynamic>>() ??
           const [];
+
       if (attachments.isNotEmpty && !deleted) {
         final att = attachments.first;
         attId = att['id'] as String?;
         attMime = (att['mime_type'] as String?)?.toLowerCase();
         attName = att['file_name'] as String?;
         final path = att['storage_path'] as String?;
+
         if (path != null && path.isNotEmpty) {
           attUrl = await _resolveAttachmentUrl(path);
         }
@@ -1519,11 +1807,14 @@ class L2LRepository {
       final rawReceipts =
           (row['message_receipts'] as List?)?.cast<Map<String, dynamic>>() ??
               const [];
+
       final targetReceipts = mine
           ? rawReceipts.where((r) => r['user_id'] != userId).toList()
           : rawReceipts.where((r) => r['user_id'] == userId).toList();
+
       final effectiveReceipts =
           targetReceipts.isNotEmpty ? targetReceipts : rawReceipts;
+
       final readAt = _extractReceiptTime(effectiveReceipts, 'read_at');
       final deliveredAt =
           _extractReceiptTime(effectiveReceipts, 'delivered_at') ?? readAt;
@@ -1538,8 +1829,9 @@ class L2LRepository {
                   : (completed ? translated! : original),
           isOutgoing: mine,
           originalText: original,
-          sourceLanguage: AppLanguages.byCode(row['detected_language'] as String?)
-                  ?.name ??
+          sourceLanguage: AppLanguages.byCode(
+                    row['detected_language'] as String?,
+                  )?.name ??
               (row['detected_language'] as String?) ??
               '',
           senderId: row['sender_id'] as String?,
@@ -1555,7 +1847,8 @@ class L2LRepository {
           deliveredAt: deliveredAt,
           readAt: readAt,
           replyToId: replyId,
-          replyPreview: replyOriginal,
+          replyPreview: replyPreview,
+          replyToSenderName: replyToSenderName,
           createdAt: DateTime.tryParse(row['created_at'] as String? ?? ''),
           isDeleted: deleted,
           clientMessageId: row['client_message_id'] as String?,
@@ -1566,7 +1859,30 @@ class L2LRepository {
         ),
       );
     }
-    return result.reversed.toList();
+
+    final orderedMessages = result.reversed.toList();
+
+    final hasFullMessagePage = rows.length >= limit;
+    final minSeq = hasFullMessagePage && orderedMessages.isNotEmpty
+        ? orderedMessages.first.sequence
+        : null;
+
+    final events = await fetchGroupEvents(
+      conversationId,
+      minSequence: minSeq,
+      beforeSequence: beforeSequence,
+      limit: limit,
+    );
+
+    if (events.isEmpty) {
+      return orderedMessages;
+    }
+
+    final combined = <Message>[...orderedMessages, ...events];
+    combined.sort(compareTimelineItems);
+
+    return combined;
+
   }
 
   DateTime? _extractReceiptTime(
@@ -1822,6 +2138,17 @@ class L2LRepository {
       event: PostgresChangeEvent.all,
       schema: 'public',
       table: 'messages',
+      filter: PostgresChangeFilter(
+        type: PostgresChangeFilterType.eq,
+        column: 'conversation_id',
+        value: conversationId,
+      ),
+      callback: (_) => onChange(),
+    );
+    channel.onPostgresChanges(
+      event: PostgresChangeEvent.all,
+      schema: 'public',
+      table: 'group_events',
       filter: PostgresChangeFilter(
         type: PostgresChangeFilterType.eq,
         column: 'conversation_id',
