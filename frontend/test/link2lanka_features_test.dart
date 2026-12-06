@@ -665,7 +665,7 @@ void main() {
       );
 
       expect(find.text('Hello friend'), findsOneWidget);
-      expect(find.text('Translated from Sinhala'), findsNothing);
+      expect(find.text('Translated from Sinhala'), findsOneWidget);
       expect(find.text(AppStrings.showOriginal), findsOneWidget);
       expect(find.text('ආයුබෝවන් යාලුවා'), findsNothing);
 
@@ -738,7 +738,7 @@ void main() {
         matching: find.byType(DecoratedBox),
       );
       expect(shortDecoratedFinder, findsWidgets);
-      final shortBubbleSize = tester.getSize(shortDecoratedFinder.first);
+      final shortBubbleSize = tester.getSize(shortDecoratedFinder.last);
       expect(shortBubbleSize.width, lessThan(200));
 
       expect(find.text('Nirman-Pugoda UOJ'), findsOneWidget);

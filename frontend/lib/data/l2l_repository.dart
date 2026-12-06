@@ -122,6 +122,8 @@ class ChatLinkItem {
   final String url;
   final String messageText;
   final DateTime? createdAt;
+}
+
 class GroupInviteLink {
   const GroupInviteLink({
     required this.token,

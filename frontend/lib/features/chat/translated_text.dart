@@ -17,6 +17,7 @@ class TranslatedText extends StatelessWidget {
     this.isPending = false,
     this.onRetry,
     this.trailingFooter,
+    this.selectable = true,
     super.key,
   });
 
@@ -32,6 +33,7 @@ class TranslatedText extends StatelessWidget {
   final bool isPending;
   final VoidCallback? onRetry;
   final Widget? trailingFooter;
+  final bool selectable;
 
   @override
   Widget build(BuildContext context) {
@@ -97,7 +99,9 @@ class TranslatedText extends StatelessWidget {
           alignment: Alignment.centerLeft,
           widthFactor: 1.0,
           child: primaryText.isNotEmpty
-              ? SelectableText(primaryText, style: textStyle)
+              ? (selectable
+                  ? SelectableText(primaryText, style: textStyle)
+                  : Text(primaryText, style: textStyle))
               : Text(AppStrings.noOriginalAvailable, style: textStyle),
         ),
         if (isPending)
@@ -160,12 +164,19 @@ class TranslatedText extends StatelessWidget {
           Align(
             alignment: Alignment.centerLeft,
             widthFactor: 1.0,
-            child: SelectableText(
-              originalText,
-              style: textStyle?.copyWith(
-                color: AppColors.textSecondary,
-              ),
-            ),
+            child: selectable
+                ? SelectableText(
+                    originalText,
+                    style: textStyle?.copyWith(
+                      color: AppColors.textSecondary,
+                    ),
+                  )
+                : Text(
+                    originalText,
+                    style: textStyle?.copyWith(
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
           ),
         ],
         if (isUncertain)

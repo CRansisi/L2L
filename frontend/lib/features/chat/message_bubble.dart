@@ -273,7 +273,9 @@ class _MessageBubbleState extends State<MessageBubble> {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
-                      SelectableText(message.text, style: bodyStyle),
+                      (widget.selectionMode || widget.onLongPress != null)
+                          ? Text(message.text, style: bodyStyle)
+                          : SelectableText(message.text, style: bodyStyle),
                       const SizedBox(width: 8),
                       timestampRow,
                     ],
@@ -365,8 +367,6 @@ class _MessageBubbleState extends State<MessageBubble> {
                                       message.replyPreview!.isNotEmpty)
                                     Text(
                                       message.replyPreview!,
-                                      maxLines: 2,
-                                      overflow: TextOverflow.ellipsis,
                                       style: Theme.of(context)
                                           .textTheme
                                           .bodySmall
@@ -420,7 +420,8 @@ class _MessageBubbleState extends State<MessageBubble> {
                               (message.text.trim() == '📷 Photo' ||
                                   message.text.trim().isEmpty)))
                             if (isOutgoing)
-                              widget.selectionMode
+                              (widget.selectionMode ||
+                                      widget.onLongPress != null)
                                   ? Text(message.text, style: bodyStyle)
                                   : SelectableText(
                                       message.text,
@@ -442,6 +443,8 @@ class _MessageBubbleState extends State<MessageBubble> {
                                       widget.showTranslationLabels,
                                   onRetry: widget.onRetryTranslation,
                                   showOriginal: _showOriginal,
+                                  selectable: widget.onLongPress == null &&
+                                      !widget.selectionMode,
                                   onToggleOriginal: () => setState(
                                     () => _showOriginal = !_showOriginal,
                                   ),
