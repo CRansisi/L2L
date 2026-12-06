@@ -26,6 +26,11 @@ abstract final class LocalPreferences {
   static const _pinnedMessagesKey = 'l2l_pinned_messages_v1';
   static const _chatLanguagesKey = 'l2l_chat_languages_v1';
 
+  static String _pinnedKey(String? userId) =>
+      (userId != null && userId.isNotEmpty)
+          ? '${_pinnedMessagesKey}_$userId'
+          : _pinnedMessagesKey;
+
   static Future<SharedPreferences?> _prefs() async {
     try {
       return await SharedPreferences.getInstance();
@@ -308,9 +313,11 @@ abstract final class LocalPreferences {
     await prefs?.setString(_starredIdsKey, jsonEncode(ids.toList()));
   }
 
-  static Future<Map<String, ChatPinState>> loadPinnedChatStates() async {
+  static Future<Map<String, ChatPinState>> loadPinnedChatStates({
+    String? userId,
+  }) async {
     final prefs = await _prefs();
-    final raw = prefs?.getString(_pinnedMessagesKey);
+    final raw = prefs?.getString(_pinnedKey(userId));
     if (raw == null || raw.isEmpty) {
       return {};
     }
@@ -375,9 +382,10 @@ abstract final class LocalPreferences {
     String chatId,
     String? messageId, {
     DateTime? pinnedAt,
+    String? userId,
   }) async {
     final prefs = await _prefs();
-    final current = await loadPinnedChatStates();
+    final current = await loadPinnedChatStates(userId: userId);
     final prev = current[chatId];
     final nextEvents =
         List<({String messageId, DateTime? pinnedAt})>.from(
@@ -408,6 +416,6 @@ abstract final class LocalPreferences {
         ],
       }),
     );
-    await prefs?.setString(_pinnedMessagesKey, jsonEncode(encoded));
+    await prefs?.setString(_pinnedKey(userId), jsonEncode(encoded));
   }
 }

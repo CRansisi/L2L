@@ -26,6 +26,7 @@ class MessageBubble extends StatefulWidget {
     this.isHighlighted = false,
     this.onTap,
     this.onLongPress,
+    this.onReplyTap,
     this.onReply,
     this.onReport,
     this.onRetryTranslation,
@@ -50,6 +51,7 @@ class MessageBubble extends StatefulWidget {
   final bool isHighlighted;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
+  final VoidCallback? onReplyTap;
   final VoidCallback? onReply;
   final VoidCallback? onReport;
   final VoidCallback? onRetryTranslation;
@@ -217,26 +219,29 @@ class _MessageBubbleState extends State<MessageBubble> {
                     ),
                   ),
                 if (message.replyPreview != null)
-                  Container(
-                    margin: const EdgeInsets.only(bottom: 6),
-                    padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
-                    decoration: BoxDecoration(
-                      color: isOutgoing
-                          ? Colors.white.withValues(alpha: 0.55)
-                          : AppColors.secondarySurface,
-                      borderRadius: BorderRadius.circular(8),
-                      border: const Border(
-                        left: BorderSide(
-                          color: AppColors.primary,
-                          width: 3,
+                  GestureDetector(
+                    onTap: widget.onReplyTap,
+                    child: Container(
+                      margin: const EdgeInsets.only(bottom: 6),
+                      padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
+                      decoration: BoxDecoration(
+                        color: isOutgoing
+                            ? Colors.white.withValues(alpha: 0.55)
+                            : AppColors.secondarySurface,
+                        borderRadius: BorderRadius.circular(8),
+                        border: const Border(
+                          left: BorderSide(
+                            color: AppColors.primary,
+                            width: 3,
+                          ),
                         ),
                       ),
-                    ),
-                    child: Text(
-                      message.replyPreview!,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: labelStyle,
+                      child: Text(
+                        message.replyPreview!,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: labelStyle,
+                      ),
                     ),
                   ),
                 if (message.isDeleted)

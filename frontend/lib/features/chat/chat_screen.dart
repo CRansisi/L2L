@@ -76,7 +76,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   Future<void> _loadLocalMessageStates() async {
     final starred = await LocalPreferences.loadStarredIds();
-    final pinned = await LocalPreferences.loadPinnedChatStates();
+    final userId = ref.read(sessionUserIdProvider).valueOrNull;
+    final pinned = await LocalPreferences.loadPinnedChatStates(userId: userId);
     if (mounted) {
       setState(() {
         _starredIds = starred;
@@ -523,7 +524,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       );
     }
     if (unpin) {
-      await LocalPreferences.savePinnedMessage(widget.chatId, null);
+      final userId = ref.read(sessionUserIdProvider).valueOrNull;
+      await LocalPreferences.savePinnedMessage(widget.chatId, null, userId: userId);
     }
     ref.invalidate(storageProvider);
     if (mounted) {
@@ -622,10 +624,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   Future<void> _togglePinMessage(Message message) async {
     final nextId = _pinnedMessageId == message.id ? null : message.id;
     final nextAt = nextId == null ? null : DateTime.now().toUtc();
+    final userId = ref.read(sessionUserIdProvider).valueOrNull;
     await LocalPreferences.savePinnedMessage(
       widget.chatId,
       nextId,
       pinnedAt: nextAt,
+      userId: userId,
     );
     if (mounted) {
       setState(() {
@@ -967,7 +971,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                     child: ListTile(
                       dense: true,
                       contentPadding: EdgeInsets.zero,
-                      leading: const Icon(Icons.push_pin_outlined),
+                      leading: Icon(
+                        isSinglePinned
+                            ? Icons.push_pin
+                            : Icons.push_pin_outlined,
+                      ),
                       title: Text(isSinglePinned ? 'Unpin' : 'Pin'),
                     ),
                   ),
@@ -1278,6 +1286,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                             isHighlighted: _highlightedMessageId == message.id,
                             onTap: () => _toggleSelect(message),
                             onLongPress: () => _toggleSelect(message),
+                            onReplyTap: message.replyToId == null
+                                ? null
+                                : () => _jumpToMessage(
+                                      message.replyToId!,
+                                      messages,
+                                    ),
                             onReply:
                                 !_isActiveMember ||
                                         _blockStatus.isBlocked ||
