@@ -72,14 +72,16 @@ class TranslatedText extends StatelessWidget {
                       ),
                 ),
               if (originalText.isNotEmpty)
-                GestureDetector(
-                  onTap: onToggleOriginal,
-                  child: Text(
-                    showOriginal
-                        ? AppStrings.hideOriginal
-                        : AppStrings.showOriginal,
-                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                          color: AppColors.primaryDeep,
+                MouseRegion(
+                  cursor: SystemMouseCursors.click,
+                  child: GestureDetector(
+                    onTap: onToggleOriginal,
+                    child: Text(
+                      showOriginal
+                          ? AppStrings.hideOriginal
+                          : AppStrings.showOriginal,
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                            color: AppColors.primaryDeep,
                           fontSize: 12,
                           fontWeight: FontWeight.w500,
                           decoration: TextDecoration.underline,
@@ -87,6 +89,7 @@ class TranslatedText extends StatelessWidget {
                         ),
                   ),
                 ),
+              ),
             ],
           )
         : null;

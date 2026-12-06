@@ -114,19 +114,88 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     }
   }
 
-  Future<void> _openSenderInfo(String userId) async {
-    final repo = ref.read(repositoryProvider);
-    if (repo == null) return;
-    try {
-      final directChatId = await repo.createDirect(userId);
-      if (!mounted) return;
+  Future<void> _openSenderInfo(Message message) async {
+    final userId = message.senderId;
+    if (userId == null) return;
+    final chats = ref.read(chatsProvider);
+    final existingDirect = chats.where(
+      (c) => !c.isGroup && message.senderName != null && c.name == message.senderName,
+    );
+    if (existingDirect.isNotEmpty) {
       await context.push(
-        RouteNames.contactInfo.replaceFirst(
-          ':id',
-          Uri.encodeComponent(directChatId),
-        ),
+        '${RouteNames.contactInfo.replaceFirst(':id', Uri.encodeComponent(existingDirect.first.id))}?fromGroup=1',
       );
-    } catch (_) {}
+      return;
+    }
+    if (!mounted) return;
+    final name = (message.senderName?.trim().isNotEmpty ?? false)
+        ? message.senderName!.trim()
+        : (message.senderPhone ?? 'Member');
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (_) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              CircleAvatar(
+                radius: 36,
+                backgroundColor: AppColors.secondarySurface,
+                child: Text(
+                  name.isNotEmpty ? name[0].toUpperCase() : '?',
+                  style: const TextStyle(
+                    fontSize: 28,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.primary,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                name,
+                style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              if (message.senderPhone?.isNotEmpty ?? false) ...[
+                const SizedBox(height: 4),
+                Text(
+                  message.senderPhone!,
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+              ],
+              const SizedBox(height: 16),
+              MouseRegion(
+                cursor: SystemMouseCursors.click,
+                child: FilledButton.icon(
+                  onPressed: () async {
+                    Navigator.pop(context);
+                    final repo = ref.read(repositoryProvider);
+                    if (repo == null) return;
+                    try {
+                      final directChatId = await repo.createDirect(userId);
+                      if (!mounted) return;
+                      await context.push(
+                        RouteNames.chat.replaceFirst(
+                          ':id',
+                          Uri.encodeComponent(directChatId),
+                        ),
+                      );
+                    } catch (_) {}
+                  },
+                  icon: const Icon(Icons.chat_outlined, size: 18),
+                  label: const Text('Message'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   void _scrollToLatest() {
@@ -1628,7 +1697,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                             onTapSender: (isGroup &&
                                     !message.isOutgoing &&
                                     message.senderId != null)
-                                ? () => _openSenderInfo(message.senderId!)
+                                ? () => _openSenderInfo(message)
                                 : null,
                             onOpenPhoto: message.attachmentUrl == null
                                 ? null
