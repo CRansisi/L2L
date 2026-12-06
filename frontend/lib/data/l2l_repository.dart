@@ -744,6 +744,26 @@ class L2LRepository {
     final globalLang = (me['preferred_language'] as String?) ?? 'en';
     final style = (me['preferred_translation_style'] as String?) ?? 'natural';
 
+    final mutedMap = <String, bool>{};
+    if (userId != null) {
+      try {
+        final memberPrefs = await _client
+            .from('conversation_members')
+            .select('conversation_id, notification_preferences')
+            .eq('user_id', userId!)
+            .isFilter('left_at', null) as List;
+        for (final dynamic r in memberPrefs) {
+          final m = r as Map<String, dynamic>;
+          final cid = m['conversation_id'] as String?;
+          final np =
+              (m['notification_preferences'] as Map?)?.cast<String, dynamic>();
+          if (cid != null && np != null) {
+            mutedMap[cid] = np['muted'] == true;
+          }
+        }
+      } catch (_) {}
+    }
+
     // Load peer phones + avatars directly from profiles (RLS allows shared conversations).
     final otherIds = <String>{
       for (final dynamic r in rows)
@@ -968,10 +988,26 @@ class L2LRepository {
           unreadCount: unread,
           isFavourite: row['is_favourite'] as bool? ?? false,
           isGroup: isGroup,
+          isMuted: mutedMap[convId] ?? false,
         ),
       );
     }
     return chats;
+  }
+
+  /// Updates the signed-in member's mute state on `conversation_members`.
+  Future<void> setChatMuted(String conversationId, bool muted) async {
+    final uid = userId;
+    if (uid == null) {
+      return;
+    }
+    await _client
+        .from('conversation_members')
+        .update({
+          'notification_preferences': {'muted': muted},
+        })
+        .eq('conversation_id', conversationId)
+        .eq('user_id', uid);
   }
 
   /// Matches the caller's device phone book against registered L2L users via

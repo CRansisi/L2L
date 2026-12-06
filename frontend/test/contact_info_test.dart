@@ -8,6 +8,7 @@ import 'package:bhasha_bridge/features/chat/chat_app_bar.dart';
 import 'package:bhasha_bridge/features/chat/chat_media_screen.dart';
 import 'package:bhasha_bridge/features/chat/chat_screen.dart';
 import 'package:bhasha_bridge/features/chat/contact_info_screen.dart';
+import 'package:bhasha_bridge/features/chat/mention_text.dart';
 import 'package:bhasha_bridge/features/chat/message_bubble.dart';
 import 'package:bhasha_bridge/features/chat/message_composer.dart';
 import 'package:bhasha_bridge/features/chat/photo_send_preview_screen.dart';
@@ -1353,6 +1354,153 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('Add to contacts'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'MessageComposer @ mention picker filters group members and inserts selected mention',
+    (tester) async {
+      String? sentText;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light,
+          home: Scaffold(
+            body: Align(
+              alignment: Alignment.bottomCenter,
+              child: MessageComposer(
+                onSend: (v) => sentText = v,
+                mentionCandidates: const [
+                  MentionCandidate(
+                    id: '__all__',
+                    name: 'all',
+                    subtitle: 'Mention all members in this chat',
+                    isAll: true,
+                  ),
+                  MentionCandidate(
+                    id: 'u2',
+                    name: 'Miruba UOJ',
+                    subtitle: 'தமிழ்',
+                  ),
+                  MentionCandidate(
+                    id: 'u3',
+                    name: 'Nisansala UOJ (CS)',
+                    subtitle: 'සිංහල',
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+
+      // Email-like text with '@' does not trigger mention picker.
+      await tester.enterText(find.byType(TextField), 'user@domain');
+      await tester.pumpAndSettle();
+      expect(find.text('Mention all members in this chat'), findsNothing);
+
+      // Typing '@' at start opens all + group members.
+      await tester.enterText(find.byType(TextField), '@');
+      await tester.pumpAndSettle();
+      expect(find.text('all'), findsOneWidget);
+      expect(find.text('Mention all members in this chat'), findsOneWidget);
+      expect(find.text('Miruba UOJ'), findsOneWidget);
+      expect(find.text('Nisansala UOJ (CS)'), findsOneWidget);
+
+      // Filtering narrows down candidates cleanly.
+      await tester.enterText(find.byType(TextField), '@Mir');
+      await tester.pumpAndSettle();
+      expect(find.text('Miruba UOJ'), findsOneWidget);
+      expect(find.text('Nisansala UOJ (CS)'), findsNothing);
+
+      await tester.tap(find.text('Miruba UOJ'));
+      await tester.pumpAndSettle();
+
+      // Popup closes and text inserts '@Miruba UOJ '.
+      expect(find.text('Mention all members in this chat'), findsNothing);
+      await tester.tap(find.byTooltip(AppStrings.send));
+      await tester.pumpAndSettle();
+      expect(sentText, '@Miruba UOJ');
+    },
+  );
+
+  testWidgets(
+    'Group MessageBubble highlights member mentions and pills self/all mentions',
+    (tester) async {
+      final msg = Message(
+        id: 'm-mention-1',
+        text: '@Chathumee Ransisi @Nisansala UOJ (CS) please check',
+        originalText: '@Chathumee Ransisi @Nisansala UOJ (CS) please check',
+        isOutgoing: false,
+        senderId: 'u3',
+        senderName: 'Nirman-Pugoda UOJ',
+        sourceLanguage: '',
+        createdAt: DateTime(2026, 12, 6, 9, 48),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light,
+          home: Scaffold(
+            body: MessageBubble(
+              message: msg,
+              isGroup: true,
+              showOriginalByDefault: false,
+              currentUserName: 'Chathumee Ransisi',
+              mentionNames: const [
+                'Chathumee Ransisi',
+                'Nisansala UOJ (CS)',
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Self mention renders inside a pill WidgetSpan Text widget.
+      expect(find.text('@Chathumee Ransisi'), findsOneWidget);
+      // Full message text spans are rendered cleanly.
+      expect(
+        find.textContaining('Nisansala UOJ (CS)', findRichText: true),
+        findsOneWidget,
+      );
+    },
+  );
+
+  testWidgets(
+    'Short MessageBubble footer scales cleanly without RenderFlex overflow',
+    (tester) async {
+      final msg = Message(
+        id: 'm-short-1',
+        text: 'Hi',
+        isOutgoing: true,
+        status: DeliveryStatus.read,
+        createdAt: DateTime(2026, 12, 6, 22, 0),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light,
+          home: Scaffold(
+            body: Align(
+              alignment: Alignment.topRight,
+              child: SizedBox(
+                width: 72,
+                child: MessageBubble(
+                  message: msg,
+                  isGroup: false,
+                  showOriginalByDefault: false,
+                  isPinned: true,
+                  isStarred: true,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Hi'), findsOneWidget);
+      expect(tester.takeException(), isNull);
     },
   );
 }

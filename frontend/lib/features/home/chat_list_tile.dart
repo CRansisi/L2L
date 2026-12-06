@@ -8,11 +8,15 @@ class ChatListTile extends StatelessWidget {
   const ChatListTile({
     required this.chat,
     required this.onTap,
+    this.onLongPress,
+    this.isSelected = false,
     super.key,
   });
 
   final Chat chat;
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
+  final bool isSelected;
 
   String _formatChatTime(DateTime? timestamp) {
     if (timestamp == null) {
@@ -120,12 +124,37 @@ class ChatListTile extends StatelessWidget {
 
     return ListTile(
       minTileHeight: 74,
+      tileColor: isSelected ? AppColors.primary.withValues(alpha: 0.14) : null,
       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      leading: AppAvatar(
-        name: chat.name,
-        photoPath: chat.photoPath,
-        radius: 26,
-        isGroup: chat.isGroup,
+      leading: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          AppAvatar(
+            name: chat.name,
+            photoPath: chat.photoPath,
+            radius: 26,
+            isGroup: chat.isGroup,
+          ),
+          if (isSelected)
+            Positioned(
+              right: -2,
+              bottom: -2,
+              child: Container(
+                width: 22,
+                height: 22,
+                decoration: BoxDecoration(
+                  color: AppColors.primary,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: AppColors.mainSurface, width: 2),
+                ),
+                child: const Icon(
+                  Icons.check,
+                  size: 13,
+                  color: Colors.white,
+                ),
+              ),
+            ),
+        ],
       ),
       title: Row(
         children: [
@@ -177,25 +206,56 @@ class ChatListTile extends StatelessWidget {
               ),
             )
           : null,
-      trailing: hasUnread
-          ? Container(
-              constraints: const BoxConstraints(minWidth: 24, minHeight: 24),
-              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-              decoration: BoxDecoration(
-                color: AppColors.primary,
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Text(
-                '${chat.unreadCount}',
-                textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                      color: Colors.white,
-                      fontWeight: FontWeight.w700,
+      trailing: (chat.isMuted || chat.isPinned || hasUnread)
+          ? Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (chat.isMuted)
+                  const Padding(
+                    padding: EdgeInsets.only(right: 4),
+                    child: Icon(
+                      Icons.notifications_off_outlined,
+                      size: 17,
+                      color: AppColors.textSecondary,
                     ),
-              ),
+                  ),
+                if (chat.isPinned)
+                  const Padding(
+                    padding: EdgeInsets.only(right: 4),
+                    child: Icon(
+                      Icons.push_pin,
+                      size: 16,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                if (hasUnread)
+                  Container(
+                    constraints: const BoxConstraints(
+                      minWidth: 24,
+                      minHeight: 24,
+                    ),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 7,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppColors.primary,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text(
+                      '${chat.unreadCount}',
+                      textAlign: TextAlign.center,
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w700,
+                          ),
+                    ),
+                  ),
+              ],
             )
           : null,
       onTap: onTap,
+      onLongPress: onLongPress,
     );
   }
 }

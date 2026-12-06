@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../../core/constants/app_limits.dart';
 import '../../core/constants/app_strings.dart';
 import '../../core/theme/app_colors.dart';
+import '../../shared/widgets/app_avatar.dart';
+import 'mention_text.dart';
 
 class MessageComposer extends StatefulWidget {
   const MessageComposer({
@@ -12,6 +14,7 @@ class MessageComposer extends StatefulWidget {
     this.onOpenCamera,
     this.onPickDocument,
     this.onShareContact,
+    this.mentionCandidates = const [],
     this.isRecording = false,
     super.key,
   });
@@ -22,6 +25,7 @@ class MessageComposer extends StatefulWidget {
   final VoidCallback? onOpenCamera;
   final VoidCallback? onPickDocument;
   final VoidCallback? onShareContact;
+  final List<MentionCandidate> mentionCandidates;
   final bool isRecording;
 
   @override
@@ -63,9 +67,83 @@ class _MessageComposerState extends State<MessageComposer> {
   ];
 
   @override
+  void initState() {
+    super.initState();
+    _controller.addListener(_onControllerChanged);
+  }
+
+  void _onControllerChanged() {
+    if (mounted) {
+      setState(() {});
+    }
+  }
+
+  @override
   void dispose() {
+    _controller.removeListener(_onControllerChanged);
     _controller.dispose();
     super.dispose();
+  }
+
+  ({int start, int end, String query})? _activeMentionTrigger() {
+    if (widget.mentionCandidates.isEmpty) {
+      return null;
+    }
+    final text = _controller.text;
+    final sel = _controller.selection;
+    final cursor = sel.isValid ? sel.baseOffset : text.length;
+    if (cursor <= 0 || cursor > text.length) {
+      return null;
+    }
+    final before = text.substring(0, cursor);
+    final atIndex = before.lastIndexOf('@');
+    if (atIndex == -1) {
+      return null;
+    }
+    if (atIndex > 0 && !RegExp(r'\s').hasMatch(before[atIndex - 1])) {
+      return null;
+    }
+    final query = before.substring(atIndex + 1);
+    if (query.contains('\n')) {
+      return null;
+    }
+    return (start: atIndex, end: cursor, query: query);
+  }
+
+  List<MentionCandidate> _matchingMentions(String query) {
+    final q = query.trim().toLowerCase();
+    if (q.isEmpty) {
+      return widget.mentionCandidates;
+    }
+    final starts = <MentionCandidate>[];
+    final contains = <MentionCandidate>[];
+    for (final c in widget.mentionCandidates) {
+      final lower = c.name.toLowerCase();
+      if (lower.startsWith(q)) {
+        starts.add(c);
+      } else if (lower.contains(q)) {
+        contains.add(c);
+      }
+    }
+    return [...starts, ...contains];
+  }
+
+  void _applyMention(
+    ({int start, int end, String query}) trigger,
+    MentionCandidate candidate,
+  ) {
+    final text = _controller.text;
+    final insertion = '@${candidate.name} ';
+    final next = text.replaceRange(trigger.start, trigger.end, insertion);
+    if (next.length > AppLimits.messageCharacters) {
+      return;
+    }
+    _controller.value = TextEditingValue(
+      text: next,
+      selection: TextSelection.collapsed(
+        offset: trigger.start + insertion.length,
+      ),
+    );
   }
 
   void _send() {
@@ -154,6 +232,10 @@ class _MessageComposerState extends State<MessageComposer> {
         widget.onOpenCamera != null ||
         widget.onPickDocument != null ||
         widget.onShareContact != null;
+    final mentionTrigger = _activeMentionTrigger();
+    final mentionMatches = mentionTrigger == null
+        ? const <MentionCandidate>[]
+        : _matchingMentions(mentionTrigger.query);
 
     return Container(
       color: AppColors.chatBackground,
@@ -162,6 +244,85 @@ class _MessageComposerState extends State<MessageComposer> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            if (mentionTrigger != null && mentionMatches.isNotEmpty)
+              Container(
+                width: double.infinity,
+                margin: const EdgeInsets.fromLTRB(12, 6, 12, 2),
+                constraints: const BoxConstraints(maxHeight: 230),
+                decoration: BoxDecoration(
+                  color: AppColors.mainSurface,
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(color: AppColors.border),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.08),
+                      blurRadius: 12,
+                      offset: const Offset(0, 3),
+                    ),
+                  ],
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    itemCount: mentionMatches.length,
+                    separatorBuilder: (_, _) => const Divider(
+                      height: 1,
+                      indent: 64,
+                    ),
+                    itemBuilder: (context, index) {
+                      final item = mentionMatches[index];
+                      return ListTile(
+                        dense: true,
+                        visualDensity: VisualDensity.compact,
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 2,
+                        ),
+                        leading: item.isAll
+                            ? CircleAvatar(
+                                radius: 19,
+                                backgroundColor: AppColors.secondarySurface,
+                                child: const Icon(
+                                  Icons.groups_outlined,
+                                  color: AppColors.primaryDeep,
+                                  size: 20,
+                                ),
+                              )
+                            : AppAvatar(
+                                name: item.name,
+                                photoPath: item.photoPath,
+                                radius: 19,
+                              ),
+                        title: Text(
+                          item.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style:
+                              Theme.of(context).textTheme.bodyMedium?.copyWith(
+                                    color: AppColors.textPrimary,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                        ),
+                        subtitle: (item.subtitle ?? '').trim().isEmpty
+                            ? null
+                            : Text(
+                                item.subtitle!,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .bodySmall
+                                    ?.copyWith(color: AppColors.textSecondary),
+                              ),
+                        onTap: () => _applyMention(mentionTrigger, item),
+                      );
+                    },
+                  ),
+                ),
+              ),
             if (_showStickers)
               Container(
                 width: double.infinity,

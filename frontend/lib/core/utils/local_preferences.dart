@@ -25,6 +25,12 @@ abstract final class LocalPreferences {
   static const _starredIdsKey = 'l2l_starred_ids_v1';
   static const _pinnedMessagesKey = 'l2l_pinned_messages_v1';
   static const _chatLanguagesKey = 'l2l_chat_languages_v1';
+  static const _pinnedChatsKey = 'l2l_pinned_chats_v1';
+  static const _mutedChatsKey = 'l2l_muted_chats_v1';
+  static const _deletedChatsKey = 'l2l_deleted_chats_v1';
+
+  static String _scopedKey(String base, String? userId) =>
+      (userId != null && userId.isNotEmpty) ? '${base}_$userId' : base;
 
   static String _pinnedKey(String? userId) =>
       (userId != null && userId.isNotEmpty)
@@ -417,5 +423,76 @@ abstract final class LocalPreferences {
       }),
     );
     await prefs?.setString(_pinnedKey(userId), jsonEncode(encoded));
+  }
+
+  static Future<List<String>> loadPinnedChatIds({String? userId}) async {
+    final prefs = await _prefs();
+    return prefs?.getStringList(_scopedKey(_pinnedChatsKey, userId)) ??
+        const [];
+  }
+
+  static Future<void> savePinnedChatIds(
+    List<String> ids, {
+    String? userId,
+  }) async {
+    final prefs = await _prefs();
+    await prefs?.setStringList(
+      _scopedKey(_pinnedChatsKey, userId),
+      ids.where((e) => e.isNotEmpty).toList(),
+    );
+  }
+
+  static Future<Set<String>> loadMutedChatIds({String? userId}) async {
+    final prefs = await _prefs();
+    final list =
+        prefs?.getStringList(_scopedKey(_mutedChatsKey, userId)) ?? const [];
+    return list.where((e) => e.isNotEmpty).toSet();
+  }
+
+  static Future<void> saveMutedChatIds(
+    Set<String> ids, {
+    String? userId,
+  }) async {
+    final prefs = await _prefs();
+    await prefs?.setStringList(
+      _scopedKey(_mutedChatsKey, userId),
+      ids.where((e) => e.isNotEmpty).toList(),
+    );
+  }
+
+  static Future<Map<String, DateTime>> loadDeletedChatTimestamps({
+    String? userId,
+  }) async {
+    final prefs = await _prefs();
+    final raw = prefs?.getString(_scopedKey(_deletedChatsKey, userId));
+    if (raw == null || raw.isEmpty) {
+      return {};
+    }
+    try {
+      final decoded = jsonDecode(raw) as Map<String, dynamic>;
+      final out = <String, DateTime>{};
+      decoded.forEach((k, v) {
+        final dt = DateTime.tryParse('$v');
+        if (dt != null) {
+          out[k] = dt;
+        }
+      });
+      return out;
+    } catch (_) {
+      return {};
+    }
+  }
+
+  static Future<void> saveDeletedChatTimestamps(
+    Map<String, DateTime> timestamps, {
+    String? userId,
+  }) async {
+    final prefs = await _prefs();
+    await prefs?.setString(
+      _scopedKey(_deletedChatsKey, userId),
+      jsonEncode(
+        timestamps.map((k, v) => MapEntry(k, v.toUtc().toIso8601String())),
+      ),
+    );
   }
 }

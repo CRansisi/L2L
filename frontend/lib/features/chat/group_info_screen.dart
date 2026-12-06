@@ -223,9 +223,17 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
     }
   }
 
-  void _showGroupPhotoOptions(String groupName) {
+  void _showGroupPhotoOptions(String groupName, String? groupAvatar) {
+    final hasPhoto = groupAvatar != null && groupAvatar.trim().isNotEmpty;
     showProfilePhotoOptionsSheet(
       context,
+      onViewPhoto: hasPhoto
+          ? () => viewProfilePhoto(
+                context,
+                title: groupName,
+                photoUrl: groupAvatar,
+              )
+          : null,
       onCamera: () async {
         final cropped = await pickAndCropProfilePhotoFromCamera(context);
         if (cropped != null && mounted) {
@@ -830,8 +838,18 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
                             children: [
                               GestureDetector(
                                 onTap: canChangePhoto && !_busy
-                                    ? () => _showGroupPhotoOptions(groupName)
-                                    : null,
+                                    ? () => _showGroupPhotoOptions(
+                                          groupName,
+                                          groupAvatar,
+                                        )
+                                    : (groupAvatar != null &&
+                                            groupAvatar.trim().isNotEmpty
+                                        ? () => viewProfilePhoto(
+                                              context,
+                                              title: groupName,
+                                              photoUrl: groupAvatar,
+                                            )
+                                        : null),
                                 child: Stack(
                                   clipBehavior: Clip.none,
                                   children: [

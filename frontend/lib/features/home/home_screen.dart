@@ -25,11 +25,142 @@ class HomeScreen extends ConsumerStatefulWidget {
 class _HomeScreenState extends ConsumerState<HomeScreen> {
   final _searchController = TextEditingController();
   String _query = '';
+  final Set<String> _selectedChatIds = <String>{};
 
   @override
   void dispose() {
     _searchController.dispose();
     super.dispose();
+  }
+
+  void _toggleSelection(String chatId) {
+    setState(() {
+      if (_selectedChatIds.contains(chatId)) {
+        _selectedChatIds.remove(chatId);
+      } else {
+        _selectedChatIds.add(chatId);
+      }
+    });
+  }
+
+  Future<void> _handlePinSelected(
+    Set<String> selectedIds,
+    bool allPinned,
+  ) async {
+    await ref
+        .read(chatsProvider.notifier)
+        .setPinnedChats(selectedIds, !allPinned);
+    if (!mounted) {
+      return;
+    }
+    setState(() => _selectedChatIds.clear());
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          allPinned
+              ? (selectedIds.length == 1
+                  ? 'Chat unpinned.'
+                  : '${selectedIds.length} chats unpinned.')
+              : (selectedIds.length == 1
+                  ? 'Chat pinned.'
+                  : '${selectedIds.length} chats pinned.'),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _handleMuteSelected(
+    Set<String> selectedIds,
+    bool allMuted,
+  ) async {
+    if (!allMuted) {
+      final confirm = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Mute notifications?'),
+          content: Text(
+            selectedIds.length == 1
+                ? 'Notifications for this chat will be muted.'
+                : 'Notifications for ${selectedIds.length} selected chats will be muted.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text(AppStrings.cancel),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Mute'),
+            ),
+          ],
+        ),
+      );
+      if (confirm != true || !mounted) {
+        return;
+      }
+    }
+
+    await ref
+        .read(chatsProvider.notifier)
+        .setMutedChats(selectedIds, !allMuted);
+    if (!mounted) {
+      return;
+    }
+    setState(() => _selectedChatIds.clear());
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          allMuted
+              ? 'Notifications unmuted.'
+              : 'Notifications muted.',
+        ),
+      ),
+    );
+  }
+
+  Future<void> _handleDeleteSelected(Set<String> selectedIds) async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(
+          selectedIds.length == 1
+              ? 'Delete this chat?'
+              : 'Delete ${selectedIds.length} selected chats?',
+        ),
+        content: const Text(
+          'Messages in this chat will be cleared from your chat list.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text(AppStrings.cancel),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: AppColors.error),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text(AppStrings.delete),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true || !mounted) {
+      return;
+    }
+
+    await ref.read(chatsProvider.notifier).deleteChats(selectedIds);
+    if (!mounted) {
+      return;
+    }
+    setState(() => _selectedChatIds.clear());
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          selectedIds.length == 1
+              ? 'Chat deleted.'
+              : '${selectedIds.length} chats deleted.',
+        ),
+      ),
+    );
   }
 
   Future<void> _openAddToFavourites() {
@@ -45,6 +176,17 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   Widget build(BuildContext context) {
     final chats = ref.watch(chatsProvider);
     final filter = ref.watch(filterProvider);
+    final availableIds = chats.map((c) => c.id).toSet();
+    final activeSelectedIds = _selectedChatIds.intersection(availableIds);
+    final inSelectionMode = activeSelectedIds.isNotEmpty;
+    final selectedChats = chats
+        .where((c) => activeSelectedIds.contains(c.id))
+        .toList();
+    final allPinned =
+        selectedChats.isNotEmpty && selectedChats.every((c) => c.isPinned);
+    final allMuted =
+        selectedChats.isNotEmpty && selectedChats.every((c) => c.isMuted);
+
     final matchingChats = chats.where((chat) {
       switch (filter) {
         case ChatFilter.all:
@@ -61,10 +203,51 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         .where((chat) => chat.name.toLowerCase().contains(_query.toLowerCase()))
         .toList();
 
-    return Scaffold(
+    return PopScope(
+      canPop: !inSelectionMode,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && inSelectionMode) {
+          setState(() => _selectedChatIds.clear());
+        }
+      },
+      child: Scaffold(
       backgroundColor: AppColors.mainSurface,
-      appBar: AppBar(
-        title: const Text(AppStrings.home),
+      appBar: inSelectionMode
+          ? AppBar(
+              leading: IconButton(
+                tooltip: AppStrings.clearSelection,
+                onPressed: () => setState(() => _selectedChatIds.clear()),
+                icon: const Icon(Icons.arrow_back),
+              ),
+              title: Text('${activeSelectedIds.length}'),
+              actions: [
+                IconButton(
+                  tooltip: allPinned ? 'Unpin' : 'Pin',
+                  onPressed: () =>
+                      _handlePinSelected(activeSelectedIds, allPinned),
+                  icon: Icon(
+                    allPinned ? Icons.push_pin : Icons.push_pin_outlined,
+                  ),
+                ),
+                IconButton(
+                  tooltip: AppStrings.delete,
+                  onPressed: () => _handleDeleteSelected(activeSelectedIds),
+                  icon: const Icon(Icons.delete_outline),
+                ),
+                IconButton(
+                  tooltip: allMuted ? 'Unmute' : 'Mute',
+                  onPressed: () =>
+                      _handleMuteSelected(activeSelectedIds, allMuted),
+                  icon: Icon(
+                    allMuted
+                        ? Icons.notifications_active_outlined
+                        : Icons.notifications_off_outlined,
+                  ),
+                ),
+              ],
+            )
+          : AppBar(
+              title: const Text(AppStrings.home),
         actions: [
           ValueListenableBuilder<Color?>(
             valueListenable:
@@ -146,15 +329,23 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 : ListView.separated(
                     itemCount: visibleChats.length,
                     separatorBuilder: (_, _) => const Divider(indent: 80),
-                    itemBuilder: (context, index) => ChatListTile(
-                      chat: visibleChats[index],
-                      onTap: () => context.push(
-                        RouteNames.chat.replaceFirst(
-                          ':id',
-                          Uri.encodeComponent(visibleChats[index].id),
-                        ),
-                      ),
-                    ),
+                    itemBuilder: (context, index) {
+                      final chat = visibleChats[index];
+                      final selected = activeSelectedIds.contains(chat.id);
+                      return ChatListTile(
+                        chat: chat,
+                        isSelected: selected,
+                        onLongPress: () => _toggleSelection(chat.id),
+                        onTap: inSelectionMode
+                            ? () => _toggleSelection(chat.id)
+                            : () => context.push(
+                                  RouteNames.chat.replaceFirst(
+                                    ':id',
+                                    Uri.encodeComponent(chat.id),
+                                  ),
+                                ),
+                      );
+                    },
                   ),
           ),
         ],
@@ -205,6 +396,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           child: const Icon(Icons.add_comment_outlined, size: 25),
         ),
       ),
+    ),
     );
   }
 }

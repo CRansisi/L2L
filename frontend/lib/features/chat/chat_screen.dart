@@ -31,6 +31,7 @@ import '../../shared/widgets/empty_state.dart';
 import '../settings/camera_capture_screen.dart';
 import 'chat_app_bar.dart';
 import 'forward_target_sheet.dart';
+import 'mention_text.dart';
 import 'message_bubble.dart';
 import 'message_composer.dart';
 import 'photo_send_preview_screen.dart';
@@ -1459,6 +1460,33 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             ? (ref.watch(groupMembersProvider(widget.chatId)).valueOrNull ??
                 const <GroupMember>[])
             : const <GroupMember>[];
+    final mentionNames = isGroup
+        ? <String>[
+            if ((profile?.name ?? '').trim().isNotEmpty) profile!.name.trim(),
+            for (final m in groupMembers)
+              if (m.name.trim().isNotEmpty) m.name.trim(),
+          ]
+        : const <String>[];
+    final mentionCandidates = isGroup
+        ? <MentionCandidate>[
+            const MentionCandidate(
+              id: '__all__',
+              name: 'all',
+              subtitle: 'Mention all members in this chat',
+              isAll: true,
+            ),
+            for (final m in groupMembers)
+              if (m.userId != currentUserId && m.name.trim().isNotEmpty)
+                MentionCandidate(
+                  id: m.userId,
+                  name: m.name.trim(),
+                  subtitle: (m.phone ?? '').trim().isNotEmpty
+                      ? PhoneCountries.formatDisplay(m.phone!)
+                      : AppLanguages.byCode(m.preferredLanguage)?.nativeName,
+                  photoPath: m.avatarUrl,
+                ),
+          ]
+        : const <MentionCandidate>[];
     final headerSubtitle =
         isGroup
             ? _buildGroupHeaderSubtitle(
@@ -1710,6 +1738,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                             isPinned: _pinnedMessageId == message.id,
                             isHighlighted:
                                 _highlightedMessageId == message.id,
+                            mentionNames: mentionNames,
+                            currentUserName: profile?.name,
                             onTap: () => _toggleSelect(message),
                             onLongPress: () => _toggleSelect(message),
                             onReplyTap: message.replyToId == null
@@ -1882,6 +1912,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               ),
               MessageComposer(
                 onSend: _sendMessage,
+                mentionCandidates: mentionCandidates,
                 isRecording:
                     ref.watch(voiceSnippetProvider).status ==
                     VoiceSnippetStatus.recording,

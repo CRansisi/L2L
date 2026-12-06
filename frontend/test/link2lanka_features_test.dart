@@ -20,6 +20,7 @@ import 'package:bhasha_bridge/features/settings/chat_storage_detail_screen.dart'
 import 'package:bhasha_bridge/features/settings/edit_profile_screen.dart';
 import 'package:bhasha_bridge/features/settings/notifications_screen.dart';
 import 'package:bhasha_bridge/features/settings/profile_image_crop_screen.dart';
+import 'package:bhasha_bridge/features/settings/profile_photo_picker.dart';
 import 'package:bhasha_bridge/features/settings/settings_screen.dart';
 import 'package:bhasha_bridge/features/settings/storage_screen.dart';
 import 'package:bhasha_bridge/models/app_settings.dart';
@@ -176,7 +177,7 @@ void main() {
     });
 
     testWidgets(
-        'FilterChips wraps cleanly without horizontal clipping on narrow 320px screens',
+        'FilterChips stays on one single row without wrapping when counts appear on 320px screens',
         (tester) async {
       const chats = [
         Chat(id: '1', name: 'Amaya', unreadCount: 5, isFavourite: true),
@@ -201,6 +202,7 @@ void main() {
       );
       await tester.pump();
 
+      double? rowCenterY;
       for (final label in [
         AppStrings.all,
         AppStrings.unread,
@@ -210,7 +212,10 @@ void main() {
         final rect = tester.getRect(find.text(label));
         expect(rect.left, greaterThanOrEqualTo(0));
         expect(rect.right, lessThanOrEqualTo(320));
+        rowCenterY ??= rect.center.dy;
+        expect((rect.center.dy - rowCenterY).abs(), lessThan(1.0));
       }
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('HomeScreen uses rounded-square add-chat FAB icon and 64px header',
@@ -1164,6 +1169,118 @@ void main() {
       expect(find.text('Amaya'), findsOneWidget);
       expect(find.text('3 messages'), findsOneWidget);
       expect(find.text('2.0 KB'), findsNWidgets(2));
+    });
+  });
+
+  group('Group photo view and Home chat selection', () {
+    testWidgets(
+        'showProfilePhotoOptionsSheet shows View photo option and opens full-screen viewer',
+        (tester) async {
+      const tinyPngDataUri =
+          'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light,
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => ElevatedButton(
+                onPressed: () => showProfilePhotoOptionsSheet(
+                  context,
+                  onViewPhoto: () => viewProfilePhoto(
+                    context,
+                    title: 'LingoNex',
+                    photoUrl: tinyPngDataUri,
+                  ),
+                  onCamera: () {},
+                  onGallery: () {},
+                  onDelete: () {},
+                ),
+                child: const Text('Open'),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+      expect(find.text('View photo'), findsOneWidget);
+      expect(find.text(AppStrings.camera), findsOneWidget);
+      expect(find.text(AppStrings.gallery), findsOneWidget);
+
+      await tester.tap(find.text('View photo'));
+      await tester.pumpAndSettle();
+      expect(find.text('LingoNex'), findsOneWidget);
+      expect(find.byType(InteractiveViewer), findsOneWidget);
+    });
+
+    testWidgets(
+        'HomeScreen long-press selection bar pins, mutes, and deletes chats',
+        (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final container = ProviderContainer(
+        overrides: [
+          chatsProvider.overrideWith(() => _FakeChatsNotifier(const [
+                Chat(id: 'c1', name: 'Amaya', lastMessage: 'Hi'),
+                Chat(
+                  id: 'c2',
+                  name: 'LingoNex',
+                  isGroup: true,
+                  lastMessage: 'Hello',
+                ),
+              ])),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: AppTheme.light,
+            home: const HomeScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Long press LingoNex to enter multi-select mode.
+      await tester.longPress(find.text('LingoNex'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('1'), findsOneWidget);
+      expect(find.byTooltip('Pin'), findsOneWidget);
+      expect(find.byTooltip(AppStrings.delete), findsOneWidget);
+      expect(find.byTooltip('Mute'), findsOneWidget);
+
+      // Pin LingoNex -> moves to first in list and shows pin icon.
+      await tester.tap(find.byTooltip('Pin'));
+      await tester.pumpAndSettle();
+      expect(container.read(chatsProvider).first.id, 'c2');
+      expect(container.read(chatsProvider).first.isPinned, isTrue);
+      expect(find.byIcon(Icons.push_pin), findsOneWidget);
+
+      // Select LingoNex and Mute -> shows mute dialog and displays muted icon.
+      await tester.longPress(find.text('LingoNex'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Mute'));
+      await tester.pumpAndSettle();
+      expect(find.text('Mute notifications?'), findsOneWidget);
+      await tester.tap(find.text('Mute').last);
+      await tester.pumpAndSettle();
+      expect(container.read(chatsProvider).first.isMuted, isTrue);
+      expect(find.byIcon(Icons.notifications_off_outlined), findsOneWidget);
+
+      // Select Amaya and Delete -> confirms and removes from list.
+      await tester.longPress(find.text('Amaya'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip(AppStrings.delete));
+      await tester.pumpAndSettle();
+      expect(find.text('Delete this chat?'), findsOneWidget);
+      await tester.tap(find.widgetWithText(FilledButton, AppStrings.delete));
+      await tester.pumpAndSettle();
+      expect(container.read(chatsProvider).map((c) => c.id), ['c2']);
     });
   });
 }
