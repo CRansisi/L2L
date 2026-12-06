@@ -291,10 +291,32 @@ class L2LRepository {
     } else {
       privacy.remove('phone_change_notice');
     }
-    await _client.from('profiles').update({
-      'phone': newPhoneE164,
-      'privacy_settings': privacy,
-    }).eq('id', uid);
+    final updatedProfile = await _client
+        .from('profiles')
+        .update({
+          'phone': newPhoneE164,
+          'privacy_settings': privacy,
+        })
+        .eq('id', uid)
+        .select('updated_at')
+        .single();
+    if (shareWithContacts) {
+      final serverUpdatedAt =
+          (updatedProfile['updated_at'] as String?)?.trim() ?? '';
+      if (serverUpdatedAt.isNotEmpty) {
+        final notice = Map<String, dynamic>.from(
+          privacy['phone_change_notice'] as Map<String, dynamic>,
+        );
+        notice['changed_at'] = serverUpdatedAt;
+        privacy['phone_change_notice'] = notice;
+        try {
+          await _client
+              .from('profiles')
+              .update({'privacy_settings': privacy})
+              .eq('id', uid);
+        } catch (_) {}
+      }
+    }
     try {
       await _client.auth.updateUser(
         UserAttributes(data: {'phone': newPhoneE164}),
@@ -306,19 +328,6 @@ class L2LRepository {
 
     if (!shareWithContacts) {
       return;
-    }
-
-    try {
-      await _client.rpc(
-        'notify_phone_number_changed',
-        params: {
-          'p_old_phone': oldPhone,
-          'p_new_phone': newPhoneE164,
-        },
-      );
-    } catch (_) {
-      // Fallback relies on profiles.privacy_settings.phone_change_notice so
-      // phone changes never appear as unread/new messages on the home screen.
     }
   }
 
@@ -1574,13 +1583,7 @@ class L2LRepository {
         'groups_in_common',
         params: {'p_other_user_id': otherUserId},
       ) as List;
-      return rows
-          .where((dynamic r) {
-            final row = r as Map<String, dynamic>;
-            return !(row['event_type'] == 'phone_number_changed' &&
-                row['actor_id'] == userId);
-          })
-          .map((dynamic r) {
+      return rows.map((dynamic r) {
         final row = r as Map<String, dynamic>;
         return CommonGroup(
           id: row['id'] as String,
@@ -2105,25 +2108,44 @@ class L2LRepository {
       limit: limit,
     );
 
+    final rpcPhoneActors = {
+      for (final m in events)
+        if (m.eventType == 'phone_number_changed' && m.eventActorId != null)
+          m.eventActorId!,
+    };
+
     final extraPhoneEvents = beforeSequence == null
         ? await _peerPhoneChangeEvents(
             conversationId,
             orderedMessages,
-            {
-              for (final m in [...orderedMessages, ...events])
-                if (m.eventType == 'phone_number_changed' &&
-                    m.eventActorId != null)
-                  m.eventActorId!,
-            },
+            rpcPhoneActors,
           )
         : const <Message>[];
 
+    final coveredActors = {
+      ...rpcPhoneActors,
+      for (final m in extraPhoneEvents)
+        if (m.eventActorId != null) m.eventActorId!,
+    };
+
+    // Drop superseded legacy marker messages if a fresher group_event or
+    // privacy_settings notice exists for that same peer.
+    final cleanedMessages = coveredActors.isEmpty
+        ? orderedMessages
+        : orderedMessages
+            .where(
+              (m) => !(m.eventType == 'phone_number_changed' &&
+                  m.eventActorId != null &&
+                  coveredActors.contains(m.eventActorId)),
+            )
+            .toList();
+
     if (events.isEmpty && extraPhoneEvents.isEmpty) {
-      return orderedMessages;
+      return cleanedMessages;
     }
 
     final combined = <Message>[
-      ...orderedMessages,
+      ...cleanedMessages,
       ...events,
       ...extraPhoneEvents,
     ];
@@ -2146,36 +2168,55 @@ class L2LRepository {
       return const [];
     }
     try {
+      final convRow = await _client
+          .from('conversations')
+          .select('conversation_type')
+          .eq('id', conversationId)
+          .maybeSingle();
+      final isGroup = convRow?['conversation_type'] == 'group';
+
       final rows = await _client
           .from('conversation_members')
-          .select(
-            'user_id, joined_at, '
-            'profile:profiles(display_name, phone, privacy_settings)',
-          )
+          .select('user_id, joined_at')
           .eq('conversation_id', conversationId) as List;
 
       DateTime? myJoinedAt;
+      final peerJoinedAt = <String, DateTime?>{};
       for (final dynamic r in rows) {
         final row = r as Map<String, dynamic>;
-        if (row['user_id'] == uid) {
-          myJoinedAt = DateTime.tryParse(row['joined_at'] as String? ?? '');
-          break;
+        final memberId = row['user_id'] as String?;
+        if (memberId == null) {
+          continue;
+        }
+        final joined = DateTime.tryParse(row['joined_at'] as String? ?? '');
+        if (memberId == uid) {
+          myJoinedAt = joined;
+        } else if (!alreadyNotifiedActorIds.contains(memberId)) {
+          peerJoinedAt[memberId] = joined;
         }
       }
 
+      if (peerJoinedAt.isEmpty) {
+        return const [];
+      }
+
+      final profRows = await _client
+          .from('profiles')
+          .select('id, display_name, phone, privacy_settings')
+          .inFilter('id', peerJoinedAt.keys.toList()) as List;
+
       final overrides = await _savedContactsMap();
       final synthesized = <Message>[];
-      for (final dynamic r in rows) {
-        final row = r as Map<String, dynamic>;
-        final peerId = row['user_id'] as String?;
+      for (final dynamic r in profRows) {
+        final profile = r as Map<String, dynamic>;
+        final peerId = profile['id'] as String?;
         if (peerId == null ||
             peerId == uid ||
             alreadyNotifiedActorIds.contains(peerId)) {
           continue;
         }
-        final profile = (row['profile'] as Map?)?.cast<String, dynamic>();
         final privacy =
-            (profile?['privacy_settings'] as Map?)?.cast<String, dynamic>();
+            (profile['privacy_settings'] as Map?)?.cast<String, dynamic>();
         final notice =
             (privacy?['phone_change_notice'] as Map?)?.cast<String, dynamic>();
         if (notice == null) {
@@ -2187,14 +2228,17 @@ class L2LRepository {
         }
         final changedAt =
             DateTime.tryParse((notice['changed_at'] as String?) ?? '');
-        if (myJoinedAt != null &&
+        if (isGroup &&
+            myJoinedAt != null &&
             changedAt != null &&
-            changedAt.isBefore(myJoinedAt)) {
+            changedAt.isBefore(
+              myJoinedAt.subtract(const Duration(minutes: 10)),
+            )) {
           continue;
         }
 
         final ovName = overrides[peerId]?.name.trim();
-        final profName = ((profile?['display_name'] as String?) ?? '').trim();
+        final profName = ((profile['display_name'] as String?) ?? '').trim();
         final metaName = ((notice['actor_name'] as String?) ?? '').trim();
         final resolvedName = (ovName != null && ovName.isNotEmpty)
             ? ovName

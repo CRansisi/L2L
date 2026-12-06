@@ -1287,4 +1287,72 @@ void main() {
       expect(find.textContaining('changed their phone number'), findsNothing);
     },
   );
+
+  testWidgets(
+    'Tapping phone-number-changed banner for unsaved contact offers Add to contacts then shows already added',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final repo = _FakeDirectRepo(
+        currentUserId: 'u1',
+        contactInfo: const DirectContactInfo(
+          conversationId: 'g1',
+          userId: 'u2',
+          name: 'Sandagomi UOJ CS',
+          profileName: 'Sandagomi UOJ CS',
+          phone: '+94779998888',
+          profilePhone: '+94779998888',
+        ),
+      );
+
+      await tester.pumpWidget(
+        _wrapRouter(
+          repo: repo,
+          home: const ChatScreen(chatId: 'g1'),
+          initialMessages: const [
+            Message(
+              id: 'ev-unsaved-phone',
+              text: '',
+              isOutgoing: false,
+              type: MessageType.system,
+              sequence: 1,
+              eventType: 'phone_number_changed',
+              eventActorId: 'u2',
+              eventActorName: 'Sandagomi-Rathnapura UOJ(CS)',
+              eventMetadata: {
+                'actor_name': 'Sandagomi-Rathnapura UOJ(CS)',
+                'old_phone': '+94771112222',
+                'new_phone': '+94779998888',
+              },
+            ),
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Message or add the new number'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Got it'), findsOneWidget);
+      expect(find.text('Add to contacts'), findsOneWidget);
+      expect(find.text('Message new number'), findsOneWidget);
+
+      await tester.tap(find.text('Add to contacts'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Add contact'), findsOneWidget);
+      await tester.tap(find.text(AppStrings.save));
+      await tester.pumpAndSettle();
+
+      expect(repo.savedOverrides['u2']?.phone, '+94779998888');
+
+      // Re-opening the alert now shows the already-added state cleanly.
+      await tester.tap(find.text('Message or add the new number'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Sandagomi-Rathnapura UOJ(CS) is already added'),
+        findsOneWidget,
+      );
+      expect(find.text('Add to contacts'), findsNothing);
+    },
+  );
 }
