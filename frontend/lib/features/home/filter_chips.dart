@@ -37,82 +37,92 @@ class FilterChips extends ConsumerWidget {
       ChatFilter.groups: AppStrings.groups,
     };
 
+    final filters = ChatFilter.values;
+
     return SizedBox(
       width: double.infinity,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
-        child: Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          alignment: WrapAlignment.start,
-          children: ChatFilter.values.map((filter) {
-            final isSelected = selected == filter;
-            final count = categoryUnreadCount(chats, filter);
-            return Material(
-              color: Colors.transparent,
-              borderRadius: BorderRadius.circular(20),
-              child: InkWell(
-                borderRadius: BorderRadius.circular(20),
-                onTap: () => notifier.select(filter),
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 150),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 8,
-                  ),
-                  decoration: BoxDecoration(
-                    color: isSelected
-                        ? AppColors.primary
-                        : AppColors.secondarySurface,
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(
-                      color: isSelected ? AppColors.primary : AppColors.border,
-                    ),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        labels[filter]!,
-                        softWrap: false,
-                        style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                              color: isSelected
-                                  ? Colors.white
-                                  : AppColors.textPrimary,
-                              fontWeight: FontWeight.w600,
-                            ),
-                      ),
-                      if (count > 0) ...[
-                        const SizedBox(width: 6),
-                        Container(
+        padding: const EdgeInsets.fromLTRB(14, 4, 14, 10),
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (var i = 0; i < filters.length; i++) ...[
+                if (i > 0) const SizedBox(width: 6),
+                Builder(
+                  builder: (context) {
+                    final filter = filters[i];
+                    final isSelected = selected == filter;
+                    final count = categoryUnreadCount(chats, filter);
+                    return Material(
+                      color: Colors.transparent,
+                      borderRadius: BorderRadius.circular(20),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(20),
+                        onTap: () => notifier.select(filter),
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 150),
                           padding: const EdgeInsets.symmetric(
-                            horizontal: 6,
-                            vertical: 1,
+                            horizontal: 11,
+                            vertical: 6,
                           ),
                           decoration: BoxDecoration(
                             color: isSelected
-                                ? Colors.white.withValues(alpha: 0.24)
-                                : AppColors.primary,
-                            borderRadius: BorderRadius.circular(10),
+                                ? AppColors.primary
+                                : AppColors.secondarySurface,
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(
+                              color: isSelected
+                                  ? AppColors.primary
+                                  : AppColors.border,
+                            ),
                           ),
-                          child: Text(
-                            '$count',
-                            style: Theme.of(context)
-                                .textTheme
-                                .labelSmall
-                                ?.copyWith(
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.w700,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                labels[filter]!,
+                                softWrap: false,
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .labelLarge
+                                    ?.copyWith(
+                                      fontSize: 13,
+                                      color: isSelected
+                                          ? Colors.white
+                                          : AppColors.textPrimary,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                              ),
+                              if (count > 0) ...[
+                                const SizedBox(width: 4),
+                                Text(
+                                  '$count',
+                                  softWrap: false,
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .labelMedium
+                                      ?.copyWith(
+                                        fontSize: 12,
+                                        color: isSelected
+                                            ? Colors.white.withValues(alpha: 0.9)
+                                            : AppColors.textSecondary,
+                                        fontWeight: FontWeight.w600,
+                                      ),
                                 ),
+                              ],
+                            ],
                           ),
                         ),
-                      ],
-                    ],
-                  ),
+                      ),
+                    );
+                  },
                 ),
-              ),
-            );
-          }).toList(),
+              ],
+            ],
+          ),
         ),
       ),
     );

@@ -8,6 +8,7 @@ import '../../core/utils/document_service.dart';
 import '../../core/utils/phone_countries.dart';
 import '../../models/message.dart';
 import '../../shared/widgets/app_avatar.dart';
+import 'mention_text.dart';
 import 'photo_viewer_screen.dart';
 import 'translated_text.dart';
 
@@ -27,6 +28,8 @@ class MessageBubble extends StatefulWidget {
     this.isStarred = false,
     this.isPinned = false,
     this.isHighlighted = false,
+    this.mentionNames = const [],
+    this.currentUserName,
     this.onTap,
     this.onLongPress,
     this.onReplyTap,
@@ -54,6 +57,8 @@ class MessageBubble extends StatefulWidget {
   final bool isStarred;
   final bool isPinned;
   final bool isHighlighted;
+  final List<String> mentionNames;
+  final String? currentUserName;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
   final VoidCallback? onReplyTap;
@@ -231,6 +236,7 @@ class _MessageBubbleState extends State<MessageBubble> {
         message.attachmentUrl == null &&
         !widget.isStarred &&
         !widget.isPinned &&
+        !(widget.isGroup && message.text.contains('@')) &&
         timestampRow != null &&
         _fitsOnSingleLine(
           context: context,
@@ -458,13 +464,15 @@ class _MessageBubbleState extends State<MessageBubble> {
                                           message.text.trim() ==
                                               '📄 ${(message.attachmentFileName ?? '').trim()}')))))
                             if (isOutgoing)
-                              (widget.selectionMode ||
-                                      widget.onLongPress != null)
-                                  ? Text(message.text, style: bodyStyle)
-                                  : SelectableText(
-                                      message.text,
-                                      style: bodyStyle,
-                                    )
+                              MentionRichText(
+                                text: message.text,
+                                style: bodyStyle,
+                                mentionNames: widget.mentionNames,
+                                currentUserName: widget.currentUserName,
+                                enableMentions: widget.isGroup,
+                                selectable: !widget.selectionMode &&
+                                    widget.onLongPress == null,
+                              )
                             else
                               IgnorePointer(
                                 ignoring: widget.selectionMode,
@@ -483,6 +491,9 @@ class _MessageBubbleState extends State<MessageBubble> {
                                   showOriginal: _showOriginal,
                                   selectable: widget.onLongPress == null &&
                                       !widget.selectionMode,
+                                  mentionNames: widget.mentionNames,
+                                  currentUserName: widget.currentUserName,
+                                  enableMentions: widget.isGroup,
                                   onToggleOriginal: () => setState(
                                     () => _showOriginal = !_showOriginal,
                                   ),
@@ -496,27 +507,31 @@ class _MessageBubbleState extends State<MessageBubble> {
                             padding: const EdgeInsets.only(top: 4),
                             child: Align(
                               alignment: Alignment.centerRight,
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  if (widget.isPinned) ...[
-                                    const Icon(
-                                      Icons.push_pin,
-                                      size: 12,
-                                      color: AppColors.primary,
-                                    ),
-                                    const SizedBox(width: 4),
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                alignment: Alignment.centerRight,
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    if (widget.isPinned) ...[
+                                      const Icon(
+                                        Icons.push_pin,
+                                        size: 12,
+                                        color: AppColors.primary,
+                                      ),
+                                      const SizedBox(width: 4),
+                                    ],
+                                    if (widget.isStarred) ...[
+                                      const Icon(
+                                        Icons.star,
+                                        size: 12,
+                                        color: AppColors.star,
+                                      ),
+                                      const SizedBox(width: 4),
+                                    ],
+                                    if (timestampRow != null) timestampRow,
                                   ],
-                                  if (widget.isStarred) ...[
-                                    const Icon(
-                                      Icons.star,
-                                      size: 12,
-                                      color: AppColors.star,
-                                    ),
-                                    const SizedBox(width: 4),
-                                  ],
-                                  if (timestampRow != null) timestampRow,
-                                ],
+                                ),
                               ),
                             ),
                           ),

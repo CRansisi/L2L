@@ -186,19 +186,42 @@ class ChatsNotifier extends Notifier<List<Chat>> {
     }
     try {
       final fetched = await repo.listConversations();
+      final uid = repo.userId;
       final cleanup = ref.read(chatCleanupProvider);
-      final next = fetched.map((chat) {
+      final pinnedOrder = await LocalPreferences.loadPinnedChatIds(userId: uid);
+      final mutedIds = await LocalPreferences.loadMutedChatIds(userId: uid);
+      final deletedAtMap =
+          await LocalPreferences.loadDeletedChatTimestamps(userId: uid);
+
+      final filtered = <Chat>[];
+      for (final chat in fetched) {
+        final deletedAt = deletedAtMap[chat.id];
+        if (deletedAt != null &&
+            chat.unreadCount == 0 &&
+            (chat.lastMessageAt == null ||
+                !chat.lastMessageAt!.isAfter(deletedAt))) {
+          continue;
+        }
         final cleared = _clearedIds.contains(chat.id) ||
             cleanup.categoriesFor(chat.id).contains(StorageCategory.messages);
+        var updated = chat.copyWith(
+          isPinned: pinnedOrder.contains(chat.id),
+          isMuted: chat.isMuted || mutedIds.contains(chat.id),
+        );
         if (cleared) {
-          return chat.copyWith(clearLastMessage: true, unreadCount: 0);
+          updated = updated.copyWith(clearLastMessage: true, unreadCount: 0);
         }
-        return chat;
-      }).toList();
+        filtered.add(updated);
+      }
+
+      final next = _sortWithPins(filtered, pinnedOrder);
 
       if (_initialLoaded) {
         final incomingChats = next
-            .where((chat) => chat.unreadCount > (_lastUnread[chat.id] ?? 0))
+            .where(
+              (chat) =>
+                  !chat.isMuted && chat.unreadCount > (_lastUnread[chat.id] ?? 0),
+            )
             .toList();
         if (incomingChats.isNotEmpty) {
           final settings = ref.read(settingsProvider);
@@ -230,6 +253,116 @@ class ChatsNotifier extends Notifier<List<Chat>> {
     } catch (_) {
       // Keep the last known list; realtime/reconnect will refresh again.
     }
+  }
+
+  static List<Chat> _sortWithPins(List<Chat> list, List<String> pinnedOrder) {
+    final pinRank = <String, int>{
+      for (var i = 0; i < pinnedOrder.length; i++) pinnedOrder[i]: i,
+    };
+    final pinned = list.where((c) => c.isPinned).toList()
+      ..sort(
+        (a, b) => (pinRank[a.id] ?? 1 << 20).compareTo(pinRank[b.id] ?? 1 << 20),
+      );
+    final others = list.where((c) => !c.isPinned).toList();
+    return [...pinned, ...others];
+  }
+
+  /// Pins or unpins selected chats, keeping pinned chats at the top.
+  Future<void> setPinnedChats(Set<String> chatIds, bool pinned) async {
+    if (chatIds.isEmpty) {
+      return;
+    }
+    final uid = ref.read(repositoryProvider)?.userId;
+    final currentOrder = List<String>.from(
+      await LocalPreferences.loadPinnedChatIds(userId: uid),
+    );
+    if (pinned) {
+      for (final id in chatIds) {
+        if (!currentOrder.contains(id)) {
+          currentOrder.insert(0, id);
+        }
+      }
+    } else {
+      currentOrder.removeWhere(chatIds.contains);
+    }
+    await LocalPreferences.savePinnedChatIds(currentOrder, userId: uid);
+
+    final source = _all.isNotEmpty ? _all : state;
+    final updated = [
+      for (final chat in source)
+        if (chatIds.contains(chat.id))
+          chat.copyWith(isPinned: pinned)
+        else
+          chat,
+    ];
+    _all = _sortWithPins(updated, currentOrder);
+    state = _all;
+  }
+
+  /// Mutes or unmutes notifications for selected chats.
+  Future<void> setMutedChats(Set<String> chatIds, bool muted) async {
+    if (chatIds.isEmpty) {
+      return;
+    }
+    final repo = ref.read(repositoryProvider);
+    final uid = repo?.userId;
+    final currentMuted = Set<String>.from(
+      await LocalPreferences.loadMutedChatIds(userId: uid),
+    );
+    if (muted) {
+      currentMuted.addAll(chatIds);
+    } else {
+      currentMuted.removeAll(chatIds);
+    }
+    await LocalPreferences.saveMutedChatIds(currentMuted, userId: uid);
+
+    final source = _all.isNotEmpty ? _all : state;
+    _all = [
+      for (final chat in source)
+        if (chatIds.contains(chat.id)) chat.copyWith(isMuted: muted) else chat,
+    ];
+    state = _all;
+
+    if (repo != null && repo.isSignedIn) {
+      for (final id in chatIds) {
+        try {
+          await repo.setChatMuted(id, muted);
+        } catch (_) {}
+      }
+    }
+  }
+
+  /// Clears history and removes selected chats from the chat list until a new
+  /// message arrives.
+  Future<void> deleteChats(Set<String> chatIds) async {
+    if (chatIds.isEmpty) {
+      return;
+    }
+    final repo = ref.read(repositoryProvider);
+    final uid = repo?.userId;
+    final deletedMap = Map<String, DateTime>.from(
+      await LocalPreferences.loadDeletedChatTimestamps(userId: uid),
+    );
+    final now = DateTime.now().toUtc();
+    for (final id in chatIds) {
+      deletedMap[id] = now;
+    }
+    await LocalPreferences.saveDeletedChatTimestamps(deletedMap, userId: uid);
+
+    final pinnedOrder = List<String>.from(
+      await LocalPreferences.loadPinnedChatIds(userId: uid),
+    )..removeWhere(chatIds.contains);
+    await LocalPreferences.savePinnedChatIds(pinnedOrder, userId: uid);
+
+    for (final id in chatIds) {
+      try {
+        await clearChatHistory(id);
+      } catch (_) {}
+    }
+
+    final source = _all.isNotEmpty ? _all : state;
+    _all = source.where((chat) => !chatIds.contains(chat.id)).toList();
+    state = _all;
   }
 
   /// Immediately updates unread count to 0 when a chat is opened so category

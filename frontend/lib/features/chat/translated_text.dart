@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/constants/app_strings.dart';
 import '../../core/theme/app_colors.dart';
+import 'mention_text.dart';
 
 class TranslatedText extends StatelessWidget {
   const TranslatedText({
@@ -18,6 +19,9 @@ class TranslatedText extends StatelessWidget {
     this.onRetry,
     this.trailingFooter,
     this.selectable = true,
+    this.mentionNames = const [],
+    this.currentUserName,
+    this.enableMentions = false,
     super.key,
   });
 
@@ -34,6 +38,9 @@ class TranslatedText extends StatelessWidget {
   final VoidCallback? onRetry;
   final Widget? trailingFooter;
   final bool selectable;
+  final List<String> mentionNames;
+  final String? currentUserName;
+  final bool enableMentions;
 
   @override
   Widget build(BuildContext context) {
@@ -102,9 +109,14 @@ class TranslatedText extends StatelessWidget {
           alignment: Alignment.centerLeft,
           widthFactor: 1.0,
           child: primaryText.isNotEmpty
-              ? (selectable
-                  ? SelectableText(primaryText, style: textStyle)
-                  : Text(primaryText, style: textStyle))
+              ? MentionRichText(
+                  text: primaryText,
+                  style: textStyle,
+                  mentionNames: mentionNames,
+                  currentUserName: currentUserName,
+                  enableMentions: enableMentions,
+                  selectable: selectable,
+                )
               : Text(AppStrings.noOriginalAvailable, style: textStyle),
         ),
         if (isPending)
@@ -167,19 +179,14 @@ class TranslatedText extends StatelessWidget {
           Align(
             alignment: Alignment.centerLeft,
             widthFactor: 1.0,
-            child: selectable
-                ? SelectableText(
-                    originalText,
-                    style: textStyle?.copyWith(
-                      color: AppColors.textSecondary,
-                    ),
-                  )
-                : Text(
-                    originalText,
-                    style: textStyle?.copyWith(
-                      color: AppColors.textSecondary,
-                    ),
-                  ),
+            child: MentionRichText(
+              text: originalText,
+              style: textStyle?.copyWith(color: AppColors.textSecondary),
+              mentionNames: mentionNames,
+              currentUserName: currentUserName,
+              enableMentions: enableMentions,
+              selectable: selectable,
+            ),
           ),
         ],
         if (isUncertain)

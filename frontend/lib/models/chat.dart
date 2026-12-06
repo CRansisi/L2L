@@ -14,6 +14,8 @@ class Chat {
     this.unreadCount = 0,
     this.isFavourite = false,
     this.isGroup = false,
+    this.isPinned = false,
+    this.isMuted = false,
   });
 
   final String id;
@@ -30,6 +32,8 @@ class Chat {
   final int unreadCount;
   final bool isFavourite;
   final bool isGroup;
+  final bool isPinned;
+  final bool isMuted;
 
   Chat copyWith({
     String? name,
@@ -49,6 +53,8 @@ class Chat {
     int? unreadCount,
     bool? isFavourite,
     bool? isGroup,
+    bool? isPinned,
+    bool? isMuted,
   }) {
     return Chat(
       id: id,
@@ -70,6 +76,8 @@ class Chat {
       unreadCount: unreadCount ?? this.unreadCount,
       isFavourite: isFavourite ?? this.isFavourite,
       isGroup: isGroup ?? this.isGroup,
+      isPinned: isPinned ?? this.isPinned,
+      isMuted: isMuted ?? this.isMuted,
     );
   }
 }
