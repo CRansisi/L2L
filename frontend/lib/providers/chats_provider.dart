@@ -424,13 +424,40 @@ class MessagesNotifier extends FamilyNotifier<List<Message>, String> {
         cleanup.categoriesFor(arg).contains(StorageCategory.messages);
     final hiddenIds = cleanup.hiddenMessagesFor(arg);
 
+    DateTime? cutoffCreatedAt;
+    if (cutoff > 0) {
+      for (final m in _server) {
+        if (!m.isSystemEvent && m.sequence <= cutoff && m.createdAt != null) {
+          if (cutoffCreatedAt == null ||
+              m.createdAt!.isAfter(cutoffCreatedAt)) {
+            cutoffCreatedAt = m.createdAt;
+          }
+        }
+      }
+    }
+
     final visibleServer = hideMessages
-        ? const <Message>[]
+        ? _server
+            .where(
+              (m) =>
+                  m.eventType == 'phone_number_changed' &&
+                  !hiddenIds.contains(m.id) &&
+                  (cutoff == 0 ||
+                      m.createdAt == null ||
+                      cutoffCreatedAt == null ||
+                      m.createdAt!.isAfter(cutoffCreatedAt)),
+            )
+            .toList()
         : _server
             .where(
               (m) =>
-                  (m.sequence > cutoff || (cutoff == 0 && m.isSystemEvent)) &&
-                  !hiddenIds.contains(m.id),
+                  !hiddenIds.contains(m.id) &&
+                  (m.sequence > cutoff ||
+                      (cutoff == 0 && m.isSystemEvent) ||
+                      (m.eventType == 'phone_number_changed' &&
+                          (m.createdAt == null ||
+                              cutoffCreatedAt == null ||
+                              m.createdAt!.isAfter(cutoffCreatedAt)))),
             )
             .toList();
 

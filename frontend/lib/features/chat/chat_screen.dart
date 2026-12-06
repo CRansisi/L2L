@@ -78,6 +78,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     Future.microtask(() {
       if (mounted) {
         ref.read(chatsProvider.notifier).markChatReadLocally(widget.chatId);
+        ref.read(messagesProvider(widget.chatId).notifier).reload();
       }
     });
   }
@@ -537,16 +538,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                         : 'Contact'))));
 
     final isSavedContact =
-        (override != null && override.name.trim().isNotEmpty) ||
-        contact != null;
+        override != null &&
+        (override.name.trim().isNotEmpty || override.phone.trim().isNotEmpty);
     final savedPhoneE164 = override != null && override.phone.trim().isNotEmpty
         ? PhoneCountries.toE164(override.phone)
         : '';
     final newPhoneE164 = newPhone.isNotEmpty ? PhoneCountries.toE164(newPhone) : '';
     final alreadyAdded = isSavedContact &&
-        (newPhoneE164.isEmpty ||
-            savedPhoneE164 == newPhoneE164 ||
-            (contact != null && override == null));
+        (newPhoneE164.isEmpty || savedPhoneE164 == newPhoneE164);
 
     final dialogPrompt = alreadyAdded
         ? '$displayName is already added'
@@ -579,31 +578,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               if (!alreadyAdded && newPhone.isNotEmpty && repo != null)
                 TextButton(
                   onPressed: () async {
-                    try {
-                      await repo.saveContactOverride(
-                        contactUserId: actorId,
-                        name: displayName,
-                        phone: newPhone,
-                      );
-                      await ref.read(contactsProvider.notifier).refresh();
-                      await ref.read(chatsProvider.notifier).refresh();
-                    } catch (_) {}
-                    if (dialogContext.mounted) {
-                      Navigator.pop(dialogContext);
-                    }
-                    if (mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(
-                            formattedNewPhone.isNotEmpty
-                                ? 'Updated $displayName to $formattedNewPhone.'
-                                : 'Updated contact number.',
-                          ),
-                        ),
-                      );
-                    }
+                    Navigator.pop(dialogContext);
+                    await _saveChangedPhoneContact(
+                      actorId: actorId,
+                      initialName: displayName,
+                      newPhone: newPhone,
+                      formattedNewPhone: formattedNewPhone,
+                      isUpdate: isSavedContact,
+                    );
                   },
-                  child: const Text('Add new number'),
+                  child: Text(
+                    isSavedContact ? 'Update contact' : 'Add to contacts',
+                  ),
                 ),
               TextButton(
                 onPressed: () async {
@@ -621,7 +607,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                   if (targetChatId != null && targetChatId != widget.chatId) {
                     context.push('/chat/${Uri.encodeComponent(targetChatId)}');
                   } else {
+                    await _syncConversationState();
                     await ref.read(chatsProvider.notifier).refresh();
+                    await ref
+                        .read(messagesProvider(widget.chatId).notifier)
+                        .reload();
+                    _scrollToLatest();
                     if (mounted) {
                       ScaffoldMessenger.of(context).showSnackBar(
                         SnackBar(
@@ -648,6 +639,59 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         ],
       ),
     );
+  }
+
+  Future<void> _saveChangedPhoneContact({
+    required String actorId,
+    required String initialName,
+    required String newPhone,
+    required String formattedNewPhone,
+    required bool isUpdate,
+  }) async {
+    final repo = ref.read(repositoryProvider);
+    if (repo == null) {
+      return;
+    }
+    String? chosenName = initialName;
+    if (!isUpdate) {
+      chosenName = await showDialog<String>(
+        context: context,
+        builder: (_) => _AddPhoneContactDialog(
+          initialName: initialName,
+          formattedPhone: formattedNewPhone,
+        ),
+      );
+    }
+    if (chosenName == null || chosenName.trim().isEmpty || !mounted) {
+      return;
+    }
+    try {
+      await repo.saveContactOverride(
+        contactUserId: actorId,
+        name: chosenName.trim(),
+        phone: newPhone,
+      );
+      await ref.read(contactsProvider.notifier).refresh();
+      await ref.read(chatsProvider.notifier).refresh();
+      await _syncConversationState();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              isUpdate
+                  ? 'Updated ${chosenName.trim()} to $formattedNewPhone.'
+                  : 'Added ${chosenName.trim()} ($formattedNewPhone) to contacts.',
+            ),
+          ),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text(AppStrings.actionFailed)),
+        );
+      }
+    }
   }
 
   Future<void> _shareContactAttachment() async {
@@ -1505,6 +1549,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                     );
                     await _syncConversationState();
                     await _loadLocalMessageStates();
+                    await ref
+                        .read(messagesProvider(widget.chatId).notifier)
+                        .reload();
                   },
                 ),
         body: Column(
@@ -2132,6 +2179,73 @@ class _ReplyComposerBanner extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _AddPhoneContactDialog extends StatefulWidget {
+  const _AddPhoneContactDialog({
+    required this.initialName,
+    required this.formattedPhone,
+  });
+
+  final String initialName;
+  final String formattedPhone;
+
+  @override
+  State<_AddPhoneContactDialog> createState() => _AddPhoneContactDialogState();
+}
+
+class _AddPhoneContactDialogState extends State<_AddPhoneContactDialog> {
+  late final TextEditingController _controller =
+      TextEditingController(text: widget.initialName);
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Add contact'),
+      content: SizedBox(
+        width: 300,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextField(
+              controller: _controller,
+              decoration: const InputDecoration(labelText: AppStrings.name),
+              autofocus: true,
+            ),
+            if (widget.formattedPhone.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Text(
+                widget.formattedPhone,
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      color: AppColors.textSecondary,
+                    ),
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text(AppStrings.cancel),
+        ),
+        FilledButton(
+          onPressed: () {
+            final v = _controller.text.trim();
+            Navigator.pop(context, v.isEmpty ? widget.initialName : v);
+          },
+          child: const Text(AppStrings.save),
+        ),
+      ],
     );
   }
 }
