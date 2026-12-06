@@ -7,6 +7,11 @@ import '../../models/app_settings.dart';
 import '../../models/chat_storage_info.dart';
 import '../../models/user_profile.dart';
 
+typedef ChatPinState = ({
+  String? activeMessageId,
+  List<({String messageId, DateTime? pinnedAt})> events,
+});
+
 /// Persists client-side settings, profile snapshot, and per-chat cleared state.
 abstract final class LocalPreferences {
   static const _settingsKey = 'l2l_settings_v1';
@@ -18,6 +23,7 @@ abstract final class LocalPreferences {
   static const _clearedItemIdsKey = 'l2l_cleared_item_ids_v1';
   static const _hiddenMessageIdsKey = 'l2l_hidden_message_ids_v1';
   static const _starredIdsKey = 'l2l_starred_ids_v1';
+  static const _pinnedMessagesKey = 'l2l_pinned_messages_v1';
   static const _chatLanguagesKey = 'l2l_chat_languages_v1';
 
   static Future<SharedPreferences?> _prefs() async {
@@ -300,5 +306,108 @@ abstract final class LocalPreferences {
   static Future<void> saveStarredIds(Set<String> ids) async {
     final prefs = await _prefs();
     await prefs?.setString(_starredIdsKey, jsonEncode(ids.toList()));
+  }
+
+  static Future<Map<String, ChatPinState>> loadPinnedChatStates() async {
+    final prefs = await _prefs();
+    final raw = prefs?.getString(_pinnedMessagesKey);
+    if (raw == null || raw.isEmpty) {
+      return {};
+    }
+    try {
+      final map = jsonDecode(raw) as Map<String, dynamic>;
+      return map.map((chatId, value) {
+        if (value is Map) {
+          final cast = value.cast<String, dynamic>();
+          if (cast.containsKey('events') || cast.containsKey('activeMessageId')) {
+            final active = cast['activeMessageId'] as String?;
+            final rawEvents = (cast['events'] as List?) ?? const [];
+            final events = <({String messageId, DateTime? pinnedAt})>[];
+            for (final item in rawEvents) {
+              if (item is Map) {
+                final id = (item['messageId'] as String?) ?? '';
+                if (id.isNotEmpty) {
+                  events.add((
+                    messageId: id,
+                    pinnedAt: DateTime.tryParse(item['pinnedAt'] as String? ?? ''),
+                  ));
+                }
+              }
+            }
+            return MapEntry(
+              chatId,
+              (
+                activeMessageId:
+                    (active == null || active.isEmpty) ? null : active,
+                events: events,
+              ),
+            );
+          }
+          final id = (cast['messageId'] as String?) ?? '';
+          final at = DateTime.tryParse(cast['pinnedAt'] as String? ?? '');
+          return MapEntry(
+            chatId,
+            (
+              activeMessageId: id.isEmpty ? null : id,
+              events: id.isEmpty
+                  ? const <({String messageId, DateTime? pinnedAt})>[]
+                  : [(messageId: id, pinnedAt: at)],
+            ),
+          );
+        }
+        final legacyId = (value as String?) ?? '';
+        return MapEntry(
+          chatId,
+          (
+            activeMessageId: legacyId.isEmpty ? null : legacyId,
+            events: legacyId.isEmpty
+                ? const <({String messageId, DateTime? pinnedAt})>[]
+                : [(messageId: legacyId, pinnedAt: null)],
+          ),
+        );
+      });
+    } catch (_) {
+      return {};
+    }
+  }
+
+  static Future<void> savePinnedMessage(
+    String chatId,
+    String? messageId, {
+    DateTime? pinnedAt,
+  }) async {
+    final prefs = await _prefs();
+    final current = await loadPinnedChatStates();
+    final prev = current[chatId];
+    final nextEvents =
+        List<({String messageId, DateTime? pinnedAt})>.from(
+          prev?.events ?? const [],
+        );
+    final cleanId =
+        (messageId == null || messageId.isEmpty) ? null : messageId;
+    if (cleanId != null) {
+      nextEvents.add((
+        messageId: cleanId,
+        pinnedAt: pinnedAt ?? DateTime.now().toUtc(),
+      ));
+    }
+    if (cleanId == null && nextEvents.isEmpty) {
+      current.remove(chatId);
+    } else {
+      current[chatId] = (activeMessageId: cleanId, events: nextEvents);
+    }
+    final encoded = current.map(
+      (k, v) => MapEntry(k, {
+        'activeMessageId': v.activeMessageId,
+        'events': [
+          for (final e in v.events)
+            {
+              'messageId': e.messageId,
+              'pinnedAt': e.pinnedAt?.toIso8601String(),
+            },
+        ],
+      }),
+    );
+    await prefs?.setString(_pinnedMessagesKey, jsonEncode(encoded));
   }
 }

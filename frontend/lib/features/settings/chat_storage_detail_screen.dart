@@ -147,22 +147,17 @@ class _ChatStorageDetailScreenState
     }
   }
 
-  void _previewPhoto(ChatStorageItem item, String chatName) {
-    final url = item.resolvedUrl;
-    if (url == null || url.isEmpty) {
-      return;
-    }
-    Navigator.of(context).push<void>(
-      MaterialPageRoute<void>(
-        builder: (_) => PhotoViewerScreen(
-          imageUrl: url,
-          fileName: item.title,
-          senderName: chatName,
-          sentAt: item.createdAt,
-          chatId: widget.chatId,
-          attachmentId: item.id,
-        ),
-      ),
+  void _previewPhoto(
+    ChatStorageItem item,
+    String chatName,
+    List<ChatStorageItem> photos,
+  ) {
+    openStoragePhotoViewer(
+      context: context,
+      chatId: widget.chatId,
+      senderName: chatName,
+      photos: photos,
+      selected: item,
     );
   }
 
@@ -507,7 +502,11 @@ class _ChatStorageDetailScreenState
                           leading: isPhoto
                               ? GestureDetector(
                                   onTap: provider != null
-                                      ? () => _previewPhoto(item, info.chatName)
+                                      ? () => _previewPhoto(
+                                            item,
+                                            info.chatName,
+                                            visibleItems,
+                                          )
                                       : null,
                                   child: Container(
                                     width: 48,

@@ -1516,6 +1516,18 @@ class L2LRepository {
         }
       }
 
+      final rawReceipts =
+          (row['message_receipts'] as List?)?.cast<Map<String, dynamic>>() ??
+              const [];
+      final targetReceipts = mine
+          ? rawReceipts.where((r) => r['user_id'] != userId).toList()
+          : rawReceipts.where((r) => r['user_id'] == userId).toList();
+      final effectiveReceipts =
+          targetReceipts.isNotEmpty ? targetReceipts : rawReceipts;
+      final readAt = _extractReceiptTime(effectiveReceipts, 'read_at');
+      final deliveredAt =
+          _extractReceiptTime(effectiveReceipts, 'delivered_at') ?? readAt;
+
       result.add(
         Message(
           id: row['id'] as String,
@@ -1539,11 +1551,9 @@ class L2LRepository {
           isPending: !mine && !completed && status != 'failed',
           sequence: (row['conversation_sequence'] as num).toInt(),
           translationId: tr?['id'] as String?,
-          status: mine
-              ? _receiptStatus(
-                  (row['message_receipts'] as List?)?.cast<Map<String, dynamic>>() ??
-                      const [])
-              : DeliveryStatus.sent,
+          status: mine ? _receiptStatus(effectiveReceipts) : DeliveryStatus.sent,
+          deliveredAt: deliveredAt,
+          readAt: readAt,
           replyToId: replyId,
           replyPreview: replyOriginal,
           createdAt: DateTime.tryParse(row['created_at'] as String? ?? ''),
@@ -1557,6 +1567,26 @@ class L2LRepository {
       );
     }
     return result.reversed.toList();
+  }
+
+  DateTime? _extractReceiptTime(
+    List<Map<String, dynamic>> receipts,
+    String column,
+  ) {
+    if (receipts.isEmpty) {
+      return null;
+    }
+    if (!receipts.every((r) => r[column] != null)) {
+      return null;
+    }
+    DateTime? latest;
+    for (final r in receipts) {
+      final parsed = DateTime.tryParse(r[column] as String? ?? '');
+      if (parsed != null && (latest == null || parsed.isAfter(latest))) {
+        latest = parsed;
+      }
+    }
+    return latest;
   }
 
   DeliveryStatus _receiptStatus(List<Map<String, dynamic>> receipts) {

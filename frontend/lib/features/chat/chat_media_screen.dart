@@ -105,24 +105,15 @@ class _ChatMediaScreenState extends ConsumerState<ChatMediaScreen> {
   }
 
   Future<void> _previewPhoto(ChatStorageItem item) async {
-    final url = item.resolvedUrl;
-    if (url == null || url.isEmpty) {
-      return;
-    }
     final chats = ref.read(chatsProvider);
     final chatName =
         chats.where((c) => c.id == widget.chatId).firstOrNull?.name ?? '';
-    final changed = await Navigator.of(context).push<bool>(
-      MaterialPageRoute<bool>(
-        builder: (_) => PhotoViewerScreen(
-          imageUrl: url,
-          fileName: item.title,
-          senderName: chatName,
-          sentAt: item.createdAt,
-          chatId: widget.chatId,
-          attachmentId: item.id,
-        ),
-      ),
+    final changed = await openStoragePhotoViewer(
+      context: context,
+      chatId: widget.chatId,
+      senderName: chatName,
+      photos: _photos,
+      selected: item,
     );
     if (changed == true) {
       await _load();

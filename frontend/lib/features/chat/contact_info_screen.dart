@@ -637,21 +637,12 @@ class _ContactInfoScreenState extends ConsumerState<ContactInfoScreen> {
                             onOpenMedia: _openChatMedia,
                             onManageStorage: _openManageStorage,
                             onImageTap: (item) async {
-                              final url = item.resolvedUrl;
-                              if (url == null || url.isEmpty) {
-                                return;
-                              }
-                              final changed = await Navigator.of(context).push<bool>(
-                                MaterialPageRoute<bool>(
-                                  builder: (_) => PhotoViewerScreen(
-                                    imageUrl: url,
-                                    fileName: item.title,
-                                    senderName: displayName,
-                                    sentAt: item.createdAt,
-                                    chatId: widget.chatId,
-                                    attachmentId: item.id,
-                                  ),
-                                ),
+                              final changed = await openStoragePhotoViewer(
+                                context: context,
+                                chatId: widget.chatId,
+                                senderName: displayName,
+                                photos: imageItems,
+                                selected: item,
                               );
                               if (changed == true) {
                                 await _load();

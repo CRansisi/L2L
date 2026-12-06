@@ -242,6 +242,7 @@ class _TestMessagesNotifier extends MessagesNotifier {
 Widget _wrapRouter({
   required _FakeDirectRepo repo,
   required Widget home,
+  List<Message>? initialMessages,
 }) {
   final router = GoRouter(
     initialLocation: '/',
@@ -287,16 +288,19 @@ Widget _wrapRouter({
       ),
       contactsProvider.overrideWith(_TestContactsNotifier.new),
       messagesProvider.overrideWith(
-        () => _TestMessagesNotifier(const [
-          Message(
-            id: 'm1',
-            text: 'வணக்கம்',
-            originalText: 'Vanakkam',
-            sourceLanguage: 'Tanglish',
-            isOutgoing: false,
-            sequence: 1,
-          ),
-        ]),
+        () => _TestMessagesNotifier(
+          initialMessages ??
+              const [
+                Message(
+                  id: 'm1',
+                  text: 'வணக்கம்',
+                  originalText: 'Vanakkam',
+                  sourceLanguage: 'Tanglish',
+                  isOutgoing: false,
+                  sequence: 1,
+                ),
+              ],
+        ),
       ),
     ],
     child: MaterialApp.router(
@@ -722,6 +726,156 @@ void main() {
 
       expect(find.text('Delete for me'), findsOneWidget);
       expect(find.text(AppStrings.cancel), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'PhotoViewerScreen navigates across multiple shared photos via swipe and next button',
+    (tester) async {
+      const dataUrl =
+          'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+      final repo = _FakeDirectRepo(
+        currentUserId: 'u1',
+        contactInfo: const DirectContactInfo(
+          conversationId: 'd1',
+          userId: 'u2',
+          name: 'Miruba',
+          profileName: 'Miruba',
+        ),
+      );
+
+      await tester.pumpWidget(
+        _wrapRouter(
+          repo: repo,
+          home: PhotoViewerScreen(
+            items: [
+              PhotoViewerItem(
+                imageUrl: dataUrl,
+                fileName: 'first.png',
+                senderName: 'You',
+                sentAt: DateTime(2026, 12, 2, 19, 27),
+                chatId: 'd1',
+                messageId: 'm1',
+              ),
+              PhotoViewerItem(
+                imageUrl: dataUrl,
+                fileName: 'second.png',
+                senderName: 'Miruba',
+                sentAt: DateTime(2026, 12, 2, 19, 30),
+                chatId: 'd1',
+                messageId: 'm2',
+              ),
+            ],
+            initialIndex: 0,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('You'), findsOneWidget);
+      expect(find.textContaining('1 / 2'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Next photo'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Miruba'), findsOneWidget);
+      expect(find.textContaining('2 / 2'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'ChatScreen long-press shows selection bar with back, count, reply, star, delete, forward, and 3-dots (Info, Copy, Pin)',
+    (tester) async {
+      final repo = _FakeDirectRepo(
+        currentUserId: 'u1',
+        contactInfo: const DirectContactInfo(
+          conversationId: 'd1',
+          userId: 'u2',
+          name: 'Miruba',
+          profileName: 'Miruba',
+        ),
+      );
+
+      await tester.pumpWidget(
+        _wrapRouter(
+          repo: repo,
+          home: const ChatScreen(chatId: 'd1'),
+          initialMessages: [
+            const Message(
+              id: 'm1',
+              text: 'Hello first',
+              isOutgoing: false,
+              sequence: 1,
+            ),
+            Message(
+              id: 'm2',
+              text: 'Hello second',
+              isOutgoing: true,
+              sequence: 2,
+              status: DeliveryStatus.read,
+              deliveredAt: DateTime(2026, 12, 6, 5, 10),
+              readAt: DateTime(2026, 12, 6, 5, 11),
+            ),
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.longPress(find.text('Hello first'));
+      await tester.pumpAndSettle();
+
+      expect(find.byTooltip(AppStrings.clearSelection), findsOneWidget);
+      expect(find.text('1'), findsOneWidget);
+      expect(find.byTooltip(AppStrings.reply), findsOneWidget);
+      expect(find.byTooltip('Star'), findsOneWidget);
+      expect(find.byTooltip(AppStrings.delete), findsOneWidget);
+      expect(find.byTooltip('Forward'), findsOneWidget);
+      expect(find.byTooltip('More options'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('More options'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Info'), findsOneWidget);
+      expect(find.text('Copy'), findsOneWidget);
+      expect(find.text('Pin'), findsOneWidget);
+
+      await tester.tap(find.text('Pin'));
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.push_pin), findsAtLeastNWidgets(1));
+      expect(find.text('You pinned a message.'), findsOneWidget);
+
+      await tester.tap(find.text('You pinned a message.'));
+      await tester.pumpAndSettle();
+
+      // Unpinning removes active banner, but "You pinned a message." remains in chat.
+      await tester.tap(find.byTooltip('Unpin'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Unpin'), findsNothing);
+      expect(find.text('You pinned a message.'), findsOneWidget);
+
+      // Message Info displays the message + Read & Delivered times only.
+      await tester.longPress(find.text('Hello second'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('More options'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Info'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Message info'), findsOneWidget);
+      expect(find.text('Hello second'), findsAtLeastNWidgets(2));
+      expect(find.text('Read'), findsOneWidget);
+      expect(find.text('Delivered'), findsOneWidget);
+      expect(find.textContaining('05:11'), findsOneWidget);
+      expect(find.textContaining('05:10'), findsOneWidget);
+      await tester.tap(find.text('Close'));
+      await tester.pumpAndSettle();
+
+      // Multi-select increments count cleanly.
+      await tester.longPress(find.text('Hello first'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Hello second'));
+      await tester.pumpAndSettle();
+      expect(find.text('2'), findsOneWidget);
     },
   );
 }

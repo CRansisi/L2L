@@ -19,6 +19,13 @@ class MessageBubble extends StatefulWidget {
     this.showTimestamps = true,
     this.showTranslationLabels = true,
     this.compactMode = false,
+    this.selectionMode = false,
+    this.isSelected = false,
+    this.isStarred = false,
+    this.isPinned = false,
+    this.isHighlighted = false,
+    this.onTap,
+    this.onLongPress,
     this.onReply,
     this.onReport,
     this.onRetryTranslation,
@@ -36,6 +43,13 @@ class MessageBubble extends StatefulWidget {
   final bool showTimestamps;
   final bool showTranslationLabels;
   final bool compactMode;
+  final bool selectionMode;
+  final bool isSelected;
+  final bool isStarred;
+  final bool isPinned;
+  final bool isHighlighted;
+  final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
   final VoidCallback? onReply;
   final VoidCallback? onReport;
   final VoidCallback? onRetryTranslation;
@@ -132,17 +146,21 @@ class _MessageBubbleState extends State<MessageBubble> {
     final bubbleCard = ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 340),
       child: GestureDetector(
+        onTap: widget.selectionMode && !message.isDeleted ? widget.onTap : null,
         onLongPress: message.isDeleted
             ? null
-            : () => _showActions(context, message),
+            : (widget.onLongPress ?? () => _showActions(context, message)),
         child: DecoratedBox(
           decoration: BoxDecoration(
             color: bubbleColor,
             borderRadius: radius,
             border: Border.all(
-              color: isOutgoing
-                  ? AppColors.primary.withValues(alpha: 0.14)
-                  : AppColors.border,
+              color: widget.isSelected
+                  ? AppColors.primary
+                  : (isOutgoing
+                      ? AppColors.primary.withValues(alpha: 0.14)
+                      : AppColors.border),
+              width: widget.isSelected ? 1.5 : 1,
             ),
             boxShadow: [
               BoxShadow(
@@ -229,46 +247,56 @@ class _MessageBubbleState extends State<MessageBubble> {
                     _MessageImageAttachment(
                       url: message.attachmentUrl!,
                       title: message.attachmentFileName ?? '',
-                      onTap: widget.onOpenPhoto ??
-                          () => Navigator.of(context).push(
-                                MaterialPageRoute<void>(
-                                  builder: (_) => PhotoViewerScreen(
-                                    imageUrl: message.attachmentUrl!,
-                                    fileName:
-                                        message.attachmentFileName ?? 'photo.jpg',
-                                    senderName: isOutgoing
-                                        ? AppStrings.you
-                                        : (message.senderName ?? ''),
-                                    sentAt: message.createdAt,
-                                    messageId: message.id,
-                                    attachmentId: message.attachmentId,
-                                  ),
-                                ),
-                              ),
+                      onTap: widget.selectionMode
+                          ? (widget.onTap ?? () {})
+                          : (widget.onOpenPhoto ??
+                              () => Navigator.of(context).push(
+                                    MaterialPageRoute<void>(
+                                      builder: (_) => PhotoViewerScreen(
+                                        imageUrl: message.attachmentUrl!,
+                                        fileName:
+                                            message.attachmentFileName ??
+                                                'photo.jpg',
+                                        senderName: isOutgoing
+                                            ? AppStrings.you
+                                            : (message.senderName ?? ''),
+                                        sentAt: message.createdAt,
+                                        messageId: message.id,
+                                        attachmentId: message.attachmentId,
+                                      ),
+                                    ),
+                                  )),
                     ),
                   if (!(message.attachmentUrl != null &&
                       (message.text.trim() == '📷 Photo' ||
                           message.text.trim().isEmpty)))
                     if (isOutgoing)
-                      SelectableText(message.text, style: bodyStyle)
+                      widget.selectionMode
+                          ? Text(message.text, style: bodyStyle)
+                          : SelectableText(message.text, style: bodyStyle)
                     else
-                      TranslatedText(
-                        translatedText: message.text,
-                        originalText: message.originalText ?? '',
-                        sourceLanguage: message.sourceLanguage ?? '',
-                        isUncertain: message.isUncertain,
-                        hasFailed: message.hasFailed,
-                        isPending: message.isPending,
-                        fontSize: widget.fontSize,
-                        showTranslationLabel: widget.showTranslationLabels,
-                        onRetry: widget.onRetryTranslation,
-                        showOriginal: _showOriginal,
-                        onToggleOriginal: () =>
-                            setState(() => _showOriginal = !_showOriginal),
+                      IgnorePointer(
+                        ignoring: widget.selectionMode,
+                        child: TranslatedText(
+                          translatedText: message.text,
+                          originalText: message.originalText ?? '',
+                          sourceLanguage: message.sourceLanguage ?? '',
+                          isUncertain: message.isUncertain,
+                          hasFailed: message.hasFailed,
+                          isPending: message.isPending,
+                          fontSize: widget.fontSize,
+                          showTranslationLabel: widget.showTranslationLabels,
+                          onRetry: widget.onRetryTranslation,
+                          showOriginal: _showOriginal,
+                          onToggleOriginal: () =>
+                              setState(() => _showOriginal = !_showOriginal),
+                        ),
                       ),
                 ],
                 if ((widget.showTimestamps && message.createdAt != null) ||
-                    isOutgoing)
+                    isOutgoing ||
+                    widget.isStarred ||
+                    widget.isPinned)
                   Padding(
                     padding: const EdgeInsets.only(top: 4),
                     child: Align(
@@ -276,6 +304,22 @@ class _MessageBubbleState extends State<MessageBubble> {
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
+                          if (widget.isPinned) ...[
+                            const Icon(
+                              Icons.push_pin,
+                              size: 12,
+                              color: AppColors.primary,
+                            ),
+                            const SizedBox(width: 4),
+                          ],
+                          if (widget.isStarred) ...[
+                            const Icon(
+                              Icons.star,
+                              size: 12,
+                              color: AppColors.star,
+                            ),
+                            const SizedBox(width: 4),
+                          ],
                           if (widget.showTimestamps)
                             Text(
                               _formatMessageTime(
@@ -324,75 +368,95 @@ class _MessageBubbleState extends State<MessageBubble> {
       ),
     );
 
-    if (widget.isGroup && !isOutgoing) {
-      return Padding(
-        padding: EdgeInsets.only(
-          top: widget.showSenderAvatar
-              ? (widget.compactMode ? 4 : 8)
-              : (widget.compactMode ? 1 : 2),
-          bottom: widget.compactMode ? 1 : 2,
-        ),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SizedBox(
-              width: 34,
-              child: widget.showSenderAvatar
-                  ? Container(
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        border: Border.all(color: Colors.white, width: 1.5),
-                        boxShadow: [
-                          BoxShadow(
-                            color: AppColors.textPrimary.withValues(alpha: 0.08),
-                            blurRadius: 4,
-                            offset: const Offset(0, 1),
+    final rowContent = (widget.isGroup && !isOutgoing)
+        ? Padding(
+            padding: EdgeInsets.only(
+              top: widget.showSenderAvatar
+                  ? (widget.compactMode ? 4 : 8)
+                  : (widget.compactMode ? 1 : 2),
+              bottom: widget.compactMode ? 1 : 2,
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(
+                  width: 34,
+                  child: widget.showSenderAvatar
+                      ? Container(
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            border: Border.all(color: Colors.white, width: 1.5),
+                            boxShadow: [
+                              BoxShadow(
+                                color: AppColors.textPrimary
+                                    .withValues(alpha: 0.08),
+                                blurRadius: 4,
+                                offset: const Offset(0, 1),
+                              ),
+                            ],
                           ),
-                        ],
-                      ),
-                      child: AppAvatar(
-                        name: message.senderName ?? '',
-                        photoPath: message.senderPhotoPath,
-                        radius: 15.5,
-                        backgroundColor: senderPalette.bg,
-                        foregroundColor: senderPalette.fg,
-                      ),
-                    )
-                  : const SizedBox.shrink(),
+                          child: AppAvatar(
+                            name: message.senderName ?? '',
+                            photoPath: message.senderPhotoPath,
+                            radius: 15.5,
+                            backgroundColor: senderPalette.bg,
+                            foregroundColor: senderPalette.fg,
+                          ),
+                        )
+                      : const SizedBox.shrink(),
+                ),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (showTopTail)
+                        Transform.translate(
+                          offset: const Offset(1, 0),
+                          child: CustomPaint(
+                            size: const Size(8, 12),
+                            painter: _BubbleTailPainter(
+                              fillColor: bubbleColor,
+                              borderColor: AppColors.border,
+                            ),
+                          ),
+                        )
+                      else
+                        const SizedBox(width: 8),
+                      Flexible(child: bubbleCard),
+                    ],
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(width: 8),
-            Flexible(
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (showTopTail)
-                    Transform.translate(
-                      offset: const Offset(1, 0),
-                      child: CustomPaint(
-                        size: const Size(8, 12),
-                        painter: _BubbleTailPainter(
-                          fillColor: bubbleColor,
-                          borderColor: AppColors.border,
-                        ),
-                      ),
-                    )
-                  else
-                    const SizedBox(width: 8),
-                  Flexible(child: bubbleCard),
-                ],
-              ),
+          )
+        : Align(
+            alignment: isOutgoing ? Alignment.centerRight : Alignment.centerLeft,
+            child: Padding(
+              padding: EdgeInsets.symmetric(vertical: widget.compactMode ? 2 : 5),
+              child: bubbleCard,
             ),
-          ],
-        ),
-      );
-    }
+          );
 
-    return Align(
-      alignment: isOutgoing ? Alignment.centerRight : Alignment.centerLeft,
-      child: Padding(
-        padding: EdgeInsets.symmetric(vertical: widget.compactMode ? 2 : 5),
-        child: bubbleCard,
+    final rowBg = widget.isSelected
+        ? AppColors.primary.withValues(alpha: 0.16)
+        : (widget.isHighlighted
+            ? AppColors.accent.withValues(alpha: 0.18)
+            : Colors.transparent);
+
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onTap: widget.selectionMode && !message.isDeleted ? widget.onTap : null,
+      onLongPress: message.isDeleted ? null : widget.onLongPress,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        decoration: BoxDecoration(
+          color: rowBg,
+          borderRadius: BorderRadius.circular(10),
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: 2),
+        child: rowContent,
       ),
     );
   }

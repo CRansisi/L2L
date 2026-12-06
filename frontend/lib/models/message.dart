@@ -17,6 +17,8 @@ class Message {
     this.sequence = 0,
     this.translationId,
     this.status = DeliveryStatus.sent,
+    this.deliveredAt,
+    this.readAt,
     this.replyToId,
     this.replyPreview,
     this.createdAt,
@@ -45,6 +47,8 @@ class Message {
   final int sequence;
   final String? translationId;
   final DeliveryStatus status;
+  final DateTime? deliveredAt;
+  final DateTime? readAt;
   final String? replyToId;
   final String? replyPreview;
   final DateTime? createdAt;
@@ -71,6 +75,8 @@ class Message {
         sequence: sequence,
         translationId: translationId,
         status: status ?? this.status,
+        deliveredAt: deliveredAt,
+        readAt: readAt,
         replyToId: replyToId,
         replyPreview: replyPreview,
         createdAt: createdAt,
