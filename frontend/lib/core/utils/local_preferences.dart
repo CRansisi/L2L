@@ -7,9 +7,19 @@ import '../../models/app_settings.dart';
 import '../../models/chat_storage_info.dart';
 import '../../models/user_profile.dart';
 
+typedef ChatPinEvent = ({
+  String messageId,
+  DateTime? pinnedAt,
+  String? pinnedById,
+  String? pinnedByName,
+});
+
 typedef ChatPinState = ({
   String? activeMessageId,
-  List<({String messageId, DateTime? pinnedAt})> events,
+  DateTime? activePinnedAt,
+  String? activePinnedById,
+  String? activePinnedByName,
+  List<ChatPinEvent> events,
 });
 
 /// Persists client-side settings, profile snapshot, and per-chat cleared state.
@@ -19,6 +29,7 @@ abstract final class LocalPreferences {
   static const _clearedCutoffsKey = 'l2l_cleared_cutoffs_v1';
   static const _clearedCategoriesKey = 'l2l_cleared_categories_v1';
   static const _savedContactsKey = 'l2l_saved_contacts_v1';
+  static const _contactAvatarsKey = 'l2l_contact_avatars_v1';
   static const _blockedUsersKey = 'l2l_blocked_users_v1';
   static const _clearedItemIdsKey = 'l2l_cleared_item_ids_v1';
   static const _hiddenMessageIdsKey = 'l2l_hidden_message_ids_v1';
@@ -196,6 +207,35 @@ abstract final class LocalPreferences {
     await prefs?.setString('${_savedContactsKey}_$userId', jsonEncode(encoded));
   }
 
+  static Future<Map<String, String>> loadContactAvatars(String userId) async {
+    final prefs = await _prefs();
+    final raw = prefs?.getString('${_contactAvatarsKey}_$userId');
+    if (raw == null || raw.isEmpty) {
+      return {};
+    }
+    try {
+      final map = jsonDecode(raw) as Map<String, dynamic>;
+      return map.map((contactId, val) => MapEntry(contactId, (val as String?) ?? ''));
+    } catch (_) {
+      return {};
+    }
+  }
+
+  static Future<void> saveContactAvatar(
+    String userId, {
+    required String contactUserId,
+    required String avatarUrl,
+  }) async {
+    try {
+      final prefs = await _prefs();
+      final current = await loadContactAvatars(userId);
+      current[contactUserId] = avatarUrl;
+      await prefs?.setString('${_contactAvatarsKey}_$userId', jsonEncode(current));
+    } catch (_) {
+      // Ignore local quota errors; remote profile settings / memory cache still persist.
+    }
+  }
+
   static Future<Set<String>> loadBlockedUsers(String userId) async {
     final prefs = await _prefs();
     final raw = prefs?.getString('${_blockedUsersKey}_$userId');
@@ -334,15 +374,26 @@ abstract final class LocalPreferences {
           final cast = value.cast<String, dynamic>();
           if (cast.containsKey('events') || cast.containsKey('activeMessageId')) {
             final active = cast['activeMessageId'] as String?;
+            final activePinnedAt =
+                DateTime.tryParse(cast['activePinnedAt'] as String? ?? '');
+            final activePinnedById =
+                (cast['activePinnedById'] as String?)?.trim();
+            final activePinnedByName =
+                (cast['activePinnedByName'] as String?)?.trim();
             final rawEvents = (cast['events'] as List?) ?? const [];
-            final events = <({String messageId, DateTime? pinnedAt})>[];
+            final events = <ChatPinEvent>[];
             for (final item in rawEvents) {
               if (item is Map) {
                 final id = (item['messageId'] as String?) ?? '';
                 if (id.isNotEmpty) {
+                  final byId = (item['pinnedById'] as String?)?.trim();
+                  final byName = (item['pinnedByName'] as String?)?.trim();
                   events.add((
                     messageId: id,
                     pinnedAt: DateTime.tryParse(item['pinnedAt'] as String? ?? ''),
+                    pinnedById: (byId == null || byId.isEmpty) ? null : byId,
+                    pinnedByName:
+                        (byName == null || byName.isEmpty) ? null : byName,
                   ));
                 }
               }
@@ -352,6 +403,21 @@ abstract final class LocalPreferences {
               (
                 activeMessageId:
                     (active == null || active.isEmpty) ? null : active,
+                activePinnedAt: activePinnedAt ??
+                    (active != null && active.isNotEmpty
+                        ? events
+                            .where((e) => e.messageId == active)
+                            .map((e) => e.pinnedAt)
+                            .lastOrNull
+                        : null),
+                activePinnedById:
+                    (activePinnedById == null || activePinnedById.isEmpty)
+                        ? null
+                        : activePinnedById,
+                activePinnedByName: (activePinnedByName == null ||
+                        activePinnedByName.isEmpty)
+                    ? null
+                    : activePinnedByName,
                 events: events,
               ),
             );
@@ -362,9 +428,19 @@ abstract final class LocalPreferences {
             chatId,
             (
               activeMessageId: id.isEmpty ? null : id,
+              activePinnedAt: id.isEmpty ? null : at,
+              activePinnedById: null,
+              activePinnedByName: null,
               events: id.isEmpty
-                  ? const <({String messageId, DateTime? pinnedAt})>[]
-                  : [(messageId: id, pinnedAt: at)],
+                  ? const <ChatPinEvent>[]
+                  : [
+                      (
+                        messageId: id,
+                        pinnedAt: at,
+                        pinnedById: null,
+                        pinnedByName: null,
+                      ),
+                    ],
             ),
           );
         }
@@ -373,9 +449,19 @@ abstract final class LocalPreferences {
           chatId,
           (
             activeMessageId: legacyId.isEmpty ? null : legacyId,
+            activePinnedAt: null,
+            activePinnedById: null,
+            activePinnedByName: null,
             events: legacyId.isEmpty
-                ? const <({String messageId, DateTime? pinnedAt})>[]
-                : [(messageId: legacyId, pinnedAt: null)],
+                ? const <ChatPinEvent>[]
+                : [
+                    (
+                      messageId: legacyId,
+                      pinnedAt: null,
+                      pinnedById: null,
+                      pinnedByName: null,
+                    ),
+                  ],
           ),
         );
       });
@@ -384,45 +470,77 @@ abstract final class LocalPreferences {
     }
   }
 
+  static Map<String, dynamic> _encodePinnedChatStates(
+    Map<String, ChatPinState> states,
+  ) =>
+      states.map(
+        (k, v) => MapEntry(k, {
+          'activeMessageId': v.activeMessageId,
+          'activePinnedAt': v.activePinnedAt?.toIso8601String(),
+          'activePinnedById': v.activePinnedById,
+          'activePinnedByName': v.activePinnedByName,
+          'events': [
+            for (final e in v.events)
+              {
+                'messageId': e.messageId,
+                'pinnedAt': e.pinnedAt?.toIso8601String(),
+                'pinnedById': e.pinnedById,
+                'pinnedByName': e.pinnedByName,
+              },
+          ],
+        }),
+      );
+
+  static Future<void> savePinnedChatStates(
+    Map<String, ChatPinState> states, {
+    String? userId,
+  }) async {
+    final prefs = await _prefs();
+    await prefs?.setString(
+      _pinnedKey(userId),
+      jsonEncode(_encodePinnedChatStates(states)),
+    );
+  }
+
   static Future<void> savePinnedMessage(
     String chatId,
     String? messageId, {
     DateTime? pinnedAt,
+    String? pinnedById,
+    String? pinnedByName,
     String? userId,
   }) async {
-    final prefs = await _prefs();
     final current = await loadPinnedChatStates(userId: userId);
     final prev = current[chatId];
-    final nextEvents =
-        List<({String messageId, DateTime? pinnedAt})>.from(
-          prev?.events ?? const [],
-        );
+    final nextEvents = List<ChatPinEvent>.from(prev?.events ?? const []);
     final cleanId =
         (messageId == null || messageId.isEmpty) ? null : messageId;
+    final cleanById = (pinnedById ?? userId ?? '').trim();
+    final cleanByName = (pinnedByName ?? '').trim();
+    final effectivePinnedAt =
+        cleanId == null ? null : (pinnedAt ?? DateTime.now().toUtc());
     if (cleanId != null) {
       nextEvents.add((
         messageId: cleanId,
-        pinnedAt: pinnedAt ?? DateTime.now().toUtc(),
+        pinnedAt: effectivePinnedAt,
+        pinnedById: cleanById.isEmpty ? null : cleanById,
+        pinnedByName: cleanByName.isEmpty ? null : cleanByName,
       ));
     }
     if (cleanId == null && nextEvents.isEmpty) {
       current.remove(chatId);
     } else {
-      current[chatId] = (activeMessageId: cleanId, events: nextEvents);
+      current[chatId] = (
+        activeMessageId: cleanId,
+        activePinnedAt: effectivePinnedAt,
+        activePinnedById:
+            cleanId == null || cleanById.isEmpty ? null : cleanById,
+        activePinnedByName:
+            cleanId == null || cleanByName.isEmpty ? null : cleanByName,
+        events: nextEvents,
+      );
     }
-    final encoded = current.map(
-      (k, v) => MapEntry(k, {
-        'activeMessageId': v.activeMessageId,
-        'events': [
-          for (final e in v.events)
-            {
-              'messageId': e.messageId,
-              'pinnedAt': e.pinnedAt?.toIso8601String(),
-            },
-        ],
-      }),
-    );
-    await prefs?.setString(_pinnedKey(userId), jsonEncode(encoded));
+    await savePinnedChatStates(current, userId: userId);
   }
 
   static Future<List<String>> loadPinnedChatIds({String? userId}) async {

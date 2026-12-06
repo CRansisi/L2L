@@ -64,7 +64,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   final Map<String, GlobalKey> _messageKeys = <String, GlobalKey>{};
   Set<String> _starredIds = <String>{};
   String? _pinnedMessageId;
-  List<({String messageId, DateTime? pinnedAt})> _pinEvents = const [];
+  List<ChatPinEvent> _pinEvents = const [];
+  bool _pinSaveInFlight = false;
   String? _highlightedMessageId;
   bool _selectionBusy = false;
 
@@ -86,7 +87,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   Future<void> _loadLocalMessageStates() async {
     final starred = await LocalPreferences.loadStarredIds();
-    final userId = ref.read(sessionUserIdProvider).valueOrNull;
+    final userId = ref.read(repositoryProvider)?.userId ??
+        ref.read(sessionUserIdProvider).valueOrNull;
     final pinned = await LocalPreferences.loadPinnedChatStates(userId: userId);
     if (mounted) {
       setState(() {
@@ -222,6 +224,25 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         repo.conversationDetails(widget.chatId),
         repo.getDirectBlockStatus(widget.chatId),
       ]);
+      ChatPinState? remotePinState;
+      var hasRemotePinResult = false;
+      if (!_pinSaveInFlight) {
+        try {
+          final remoteMap = await repo.fetchPinnedMessageStates(
+            conversationId: widget.chatId,
+          );
+          hasRemotePinResult = true;
+          remotePinState = remoteMap[widget.chatId];
+          if (remotePinState != null) {
+            final uid = repo.userId;
+            final cached = await LocalPreferences.loadPinnedChatStates(
+              userId: uid,
+            );
+            cached[widget.chatId] = remotePinState;
+            await LocalPreferences.savePinnedChatStates(cached, userId: uid);
+          }
+        } catch (_) {}
+      }
       if (!mounted) {
         return;
       }
@@ -234,6 +255,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         _blockStatus = blockStatus;
         if (!_isActiveMember || _blockStatus.isBlocked) {
           _replyTo = null;
+        }
+        if (hasRemotePinResult && !_pinSaveInFlight && remotePinState != null) {
+          _pinnedMessageId = remotePinState.activeMessageId;
+          _pinEvents = remotePinState.events;
         }
       });
     } catch (_) {
@@ -912,8 +937,31 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       );
     }
     if (unpin) {
-      final userId = ref.read(sessionUserIdProvider).valueOrNull;
-      await LocalPreferences.savePinnedMessage(widget.chatId, null, userId: userId);
+      final repo = ref.read(repositoryProvider);
+      final userId = repo?.userId ??
+          ref.read(sessionUserIdProvider).valueOrNull;
+      _pinSaveInFlight = true;
+      try {
+        await LocalPreferences.savePinnedMessage(
+          widget.chatId,
+          null,
+          userId: userId,
+        );
+        if (repo != null && repo.isSignedIn) {
+          try {
+            await repo.savePinnedMessageState(
+              conversationId: widget.chatId,
+              messageId: null,
+            );
+          } catch (_) {}
+        }
+      } finally {
+        _pinSaveInFlight = false;
+      }
+      ref.read(chatsProvider.notifier).setPinnedMessagePreviewLocally(
+            widget.chatId,
+            pinnedByName: null,
+          );
     }
     ref.invalidate(storageProvider);
     if (mounted) {
@@ -1011,22 +1059,67 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   Future<void> _togglePinMessage(Message message) async {
     final nextId = _pinnedMessageId == message.id ? null : message.id;
-    final nextAt = nextId == null ? null : DateTime.now().toUtc();
-    final userId = ref.read(sessionUserIdProvider).valueOrNull;
-    await LocalPreferences.savePinnedMessage(
-      widget.chatId,
-      nextId,
-      pinnedAt: nextAt,
-      userId: userId,
-    );
+    final nextAt = DateTime.now().toUtc();
+    final repo = ref.read(repositoryProvider);
+    final userId = repo?.userId ??
+        ref.read(sessionUserIdProvider).valueOrNull;
+    final myName = (ref.read(profileProvider)?.name ?? '').trim();
+    final pinnerName = nextId == null
+        ? null
+        : (myName.isNotEmpty ? myName : 'You');
+
+    _pinSaveInFlight = true;
     if (mounted) {
       setState(() {
         _pinnedMessageId = nextId;
         if (nextId != null) {
-          _pinEvents = [..._pinEvents, (messageId: nextId, pinnedAt: nextAt)];
+          _pinEvents = [
+            ..._pinEvents,
+            (
+              messageId: nextId,
+              pinnedAt: nextAt,
+              pinnedById: userId,
+              pinnedByName: pinnerName,
+            ),
+          ];
         }
         _selectedIds.clear();
       });
+    }
+    if (nextId != null) {
+      ref.read(chatsProvider.notifier).setPinnedMessagePreviewLocally(
+            widget.chatId,
+            pinnedByName: pinnerName,
+            pinnedAt: nextAt,
+          );
+    }
+    try {
+      await LocalPreferences.savePinnedMessage(
+        widget.chatId,
+        nextId,
+        pinnedAt: nextId == null ? null : nextAt,
+        pinnedById: userId,
+        pinnedByName: pinnerName,
+        userId: userId,
+      );
+      if (repo != null && repo.isSignedIn) {
+        try {
+          await repo.savePinnedMessageState(
+            conversationId: widget.chatId,
+            messageId: nextId,
+            pinnedAt: nextAt,
+            pinnedByName: pinnerName,
+          );
+        } catch (_) {}
+      }
+    } finally {
+      _pinSaveInFlight = false;
+    }
+    if (nextId == null) {
+      ref.read(chatsProvider.notifier).setPinnedMessagePreviewLocally(
+            widget.chatId,
+            pinnedByName: null,
+          );
     }
   }
 
@@ -1513,7 +1606,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             : messages
                 .where((m) => m.id == _pinnedMessageId && !m.isDeleted)
                 .firstOrNull;
-    final pinPillsAfterIndex = <int, List<String>>{};
+    final pinPillsAfterIndex = <int, List<ChatPinEvent>>{};
     if (messages.isNotEmpty) {
       for (final event in _pinEvents) {
         if (!visibleIds.contains(event.messageId)) {
@@ -1536,8 +1629,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         }
         if (afterIdx >= 0) {
           pinPillsAfterIndex
-              .putIfAbsent(afterIdx, () => <String>[])
-              .add(event.messageId);
+              .putIfAbsent(afterIdx, () => <ChatPinEvent>[])
+              .add(event);
         }
       }
     }
@@ -1546,6 +1639,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       chatMembershipTickProvider(widget.chatId),
       (_, _) => _syncConversationState(),
     );
+
+    final hasChatMessages = messages.any((m) => !m.isSystemEvent) ||
+        (chat?.lastMessageAt != null &&
+            (chat?.lastMessage ?? '').trim().isNotEmpty);
 
     return PopScope(
       canPop: !inSelectionMode,
@@ -1791,10 +1888,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                           );
                         }
 
-                        final pinTargetIds =
-                            pinPillsAfterIndex[i] ?? const <String>[];
+                        final pinEventsHere =
+                            pinPillsAfterIndex[i] ?? const <ChatPinEvent>[];
 
-                        if (!showDatePill && pinTargetIds.isEmpty) {
+                        if (!showDatePill && pinEventsHere.isEmpty) {
                           return bubble;
                         }
 
@@ -1807,10 +1904,20 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                                 label: _formatDateHeader(msgDate),
                               ),
                             bubble,
-                            for (final targetId in pinTargetIds)
+                            for (final pinEvent in pinEventsHere)
                               _PinnedEventPill(
-                                onTap: () =>
-                                    _jumpToMessage(targetId, messages),
+                                label: (pinEvent.pinnedById != null &&
+                                            pinEvent.pinnedById ==
+                                                currentUserId) ||
+                                        (pinEvent.pinnedByName ?? '')
+                                            .trim()
+                                            .isEmpty
+                                    ? 'You pinned a message.'
+                                    : '${pinEvent.pinnedByName!.trim()} pinned a message.',
+                                onTap: () => _jumpToMessage(
+                                  pinEvent.messageId,
+                                  messages,
+                                ),
                               ),
                           ],
                         );
@@ -1831,16 +1938,21 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                       ],
                     ),
             ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-              child: Text(
-                AppStrings.messagesShownIn.replaceFirst('{language}', language),
-                style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                  color: AppColors.textSecondary,
+            if (!hasChatMessages) ...[
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                child: Text(
+                  AppStrings.messagesShownIn.replaceFirst('{language}', language),
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    color: AppColors.textSecondary,
+                  ),
+                  textAlign: TextAlign.center,
                 ),
-                textAlign: TextAlign.center,
               ),
-            ),
+              _ChatPrivacyReminderRow(
+                onTap: _showPrivacyReminderSheet,
+              ),
+            ],
             if (_replyTo != null &&
               _isActiveMember &&
               !_blockStatus.isBlocked)
@@ -1936,6 +2048,69 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       ),
     );
   }
+
+  void _showPrivacyReminderSheet() {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      backgroundColor: isDark ? AppColors.darkSurface : AppColors.mainSurface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheetContext) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: isDark
+                      ? AppColors.darkPrimary.withValues(alpha: 0.18)
+                      : AppColors.secondarySurface,
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(
+                  Icons.shield_outlined,
+                  size: 22,
+                  color: isDark ? AppColors.darkPrimary : AppColors.primary,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                AppStrings.chatPrivacyReminderTitle,
+                style: Theme.of(sheetContext).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                      color: isDark ? Colors.white : AppColors.textPrimary,
+                    ),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 8),
+              Text(
+                AppStrings.chatPrivacyReminder,
+                style: Theme.of(sheetContext).textTheme.bodyMedium?.copyWith(
+                      color: isDark ? Colors.white70 : AppColors.textSecondary,
+                      height: 1.4,
+                    ),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 18),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton(
+                  onPressed: () => Navigator.pop(sheetContext),
+                  child: const Text('Got it'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 String _buildGroupHeaderSubtitle({
@@ -2021,10 +2196,70 @@ String _formatDateHeader(DateTime localDate) {
   return '$day ${months[target.month - 1]} ${target.year}';
 }
 
-class _PinnedEventPill extends StatelessWidget {
-  const _PinnedEventPill({required this.onTap});
+class _ChatPrivacyReminderRow extends StatelessWidget {
+  const _ChatPrivacyReminderRow({required this.onTap});
 
   final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final iconColor = isDark ? AppColors.darkPrimary : AppColors.primary;
+    final textColor = isDark ? Colors.white70 : AppColors.textSecondary;
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: Center(
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              onTap: onTap,
+              borderRadius: BorderRadius.circular(14),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 4,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.shield_outlined,
+                      size: 14,
+                      color: iconColor,
+                    ),
+                    const SizedBox(width: 5),
+                    Text(
+                      AppStrings.chatPrivacyReminderTitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                            color: textColor,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w500,
+                          ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PinnedEventPill extends StatelessWidget {
+  const _PinnedEventPill({
+    required this.onTap,
+    this.label = 'You pinned a message.',
+  });
+
+  final VoidCallback onTap;
+  final String label;
 
   @override
   Widget build(BuildContext context) {
@@ -2047,7 +2282,7 @@ class _PinnedEventPill extends StatelessWidget {
                 border: Border.all(color: AppColors.border),
               ),
               child: Text(
-                'You pinned a message.',
+                label,
                 style: Theme.of(context).textTheme.labelSmall?.copyWith(
                   color: AppColors.textSecondary,
                   fontWeight: FontWeight.w600,

@@ -50,6 +50,7 @@ class Chat {
     bool clearLastMessageSenderName = false,
     String? lastMessageAttachmentMimeType,
     String? lastMessageAttachmentFileName,
+    bool clearLastMessageAttachment = false,
     int? unreadCount,
     bool? isFavourite,
     bool? isGroup,
@@ -69,10 +70,14 @@ class Chat {
       lastMessageSenderName: clearLastMessageSenderName
           ? null
           : (lastMessageSenderName ?? this.lastMessageSenderName),
-      lastMessageAttachmentMimeType:
-          lastMessageAttachmentMimeType ?? this.lastMessageAttachmentMimeType,
-      lastMessageAttachmentFileName:
-          lastMessageAttachmentFileName ?? this.lastMessageAttachmentFileName,
+      lastMessageAttachmentMimeType: clearLastMessageAttachment
+          ? null
+          : (lastMessageAttachmentMimeType ??
+              this.lastMessageAttachmentMimeType),
+      lastMessageAttachmentFileName: clearLastMessageAttachment
+          ? null
+          : (lastMessageAttachmentFileName ??
+              this.lastMessageAttachmentFileName),
       unreadCount: unreadCount ?? this.unreadCount,
       isFavourite: isFavourite ?? this.isFavourite,
       isGroup: isGroup ?? this.isGroup,

@@ -162,6 +162,7 @@ class L2LRepository {
   L2LRepository(this._client);
 
   final SupabaseClient _client;
+  final Map<String, Map<String, String>> _contactAvatarOverridesCache = {};
 
   String? get userId => _client.auth.currentUser?.id;
   bool get isSignedIn => _client.auth.currentSession != null;
@@ -619,6 +620,37 @@ class L2LRepository {
     return result;
   }
 
+  Future<Map<String, String>> _contactAvatarOverridesMap() async {
+    final uid = userId;
+    if (uid == null) {
+      return const {};
+    }
+    final result = <String, String>{};
+    try {
+      final local = await LocalPreferences.loadContactAvatars(uid);
+      result.addAll(local);
+    } catch (_) {}
+    try {
+      final me = await _myProfile();
+      final privacy =
+          (me['privacy_settings'] as Map?)?.cast<String, dynamic>() ??
+              const <String, dynamic>{};
+      final avatars =
+          (privacy['contact_avatars'] as Map?)?.cast<String, dynamic>() ??
+              const <String, dynamic>{};
+      avatars.forEach((contactId, raw) {
+        if (raw is String) {
+          result[contactId] = raw.trim();
+        }
+      });
+    } catch (_) {}
+    final cached = _contactAvatarOverridesCache[uid];
+    if (cached != null) {
+      result.addAll(cached);
+    }
+    return result;
+  }
+
   static bool _isMissingDbObject(Object error) {
     if (error is! PostgrestException) {
       return false;
@@ -739,6 +771,7 @@ class L2LRepository {
   Future<List<Chat>> listConversations() async {
     final rows = await _client.rpc('list_conversations') as List;
     final overrides = await _savedContactsMap();
+    final avatarOverrides = await _contactAvatarOverridesMap();
     final chatLangs = await _chatLanguagesMap();
     final me = await _myProfile();
     final globalLang = (me['preferred_language'] as String?) ?? 'en';
@@ -827,18 +860,26 @@ class L2LRepository {
               ? deviceSavedName
               : serverName;
 
-      var resolvedAvatar = (row['avatar_url'] as String?)?.trim();
-      if ((resolvedAvatar == null || resolvedAvatar.isEmpty) && !isGroup) {
-        resolvedAvatar = peer?.avatarUrl?.trim();
-      }
-      if ((resolvedAvatar == null || resolvedAvatar.isEmpty) && !isGroup) {
-        final phoneSuffix = _phoneSuffix(resolvedPhone);
-        if (phoneSuffix.isNotEmpty) {
-          resolvedAvatar = avatarsByPhone[phoneSuffix];
+      String? resolvedAvatar;
+      if (!isGroup &&
+          otherUserId != null &&
+          avatarOverrides.containsKey(otherUserId)) {
+        final overridden = avatarOverrides[otherUserId]!.trim();
+        resolvedAvatar = overridden.isEmpty ? null : overridden;
+      } else {
+        resolvedAvatar = (row['avatar_url'] as String?)?.trim();
+        if ((resolvedAvatar == null || resolvedAvatar.isEmpty) && !isGroup) {
+          resolvedAvatar = peer?.avatarUrl?.trim();
         }
-      }
-      if (resolvedAvatar != null && resolvedAvatar.isEmpty) {
-        resolvedAvatar = null;
+        if ((resolvedAvatar == null || resolvedAvatar.isEmpty) && !isGroup) {
+          final phoneSuffix = _phoneSuffix(resolvedPhone);
+          if (phoneSuffix.isNotEmpty) {
+            resolvedAvatar = avatarsByPhone[phoneSuffix];
+          }
+        }
+        if (resolvedAvatar != null && resolvedAvatar.isEmpty) {
+          resolvedAvatar = null;
+        }
       }
 
       var lastMsg = row['last_message_text'] as String?;
@@ -995,19 +1036,232 @@ class L2LRepository {
     return chats;
   }
 
-  /// Updates the signed-in member's mute state on `conversation_members`.
+  /// Updates the signed-in member's mute state on `conversation_members`,
+  /// preserving other fields (such as `pinned_message`) in `notification_preferences`.
   Future<void> setChatMuted(String conversationId, bool muted) async {
     final uid = userId;
     if (uid == null) {
       return;
     }
+    final existingRow = await _client
+        .from('conversation_members')
+        .select('notification_preferences')
+        .eq('conversation_id', conversationId)
+        .eq('user_id', uid)
+        .isFilter('left_at', null)
+        .maybeSingle();
+    final prefs = Map<String, dynamic>.from(
+      (existingRow?['notification_preferences'] as Map?)
+              ?.cast<String, dynamic>() ??
+          const <String, dynamic>{},
+    );
+    prefs['muted'] = muted;
     await _client
         .from('conversation_members')
-        .update({
-          'notification_preferences': {'muted': muted},
-        })
+        .update({'notification_preferences': prefs})
         .eq('conversation_id', conversationId)
-        .eq('user_id', uid);
+        .eq('user_id', uid)
+        .isFilter('left_at', null);
+  }
+
+  /// Loads permanent pinned-message states from Supabase (`conversation_members`
+  /// `notification_preferences.pinned_message`) across all members of each
+  /// conversation so pinned messages survive logout/relogin and sync across
+  /// devices and participants.
+  Future<Map<String, ChatPinState>> fetchPinnedMessageStates({
+    String? conversationId,
+  }) async {
+    final uid = userId;
+    if (uid == null) {
+      return const {};
+    }
+    var query = _client
+        .from('conversation_members')
+        .select('conversation_id, user_id, notification_preferences');
+    if (conversationId != null && conversationId.isNotEmpty) {
+      query = query.eq('conversation_id', conversationId);
+    }
+    final rows = await query as List;
+
+    final byConv = <String, List<Map<String, dynamic>>>{};
+    for (final dynamic r in rows) {
+      final row = r as Map<String, dynamic>;
+      final cid = row['conversation_id'] as String?;
+      final np =
+          (row['notification_preferences'] as Map?)?.cast<String, dynamic>();
+      final pinRaw = (np?['pinned_message'] as Map?)?.cast<String, dynamic>();
+      if (cid == null || pinRaw == null) {
+        continue;
+      }
+      byConv.putIfAbsent(cid, () => <Map<String, dynamic>>[]).add({
+        ...pinRaw,
+        '_member_user_id': row['user_id'] as String?,
+      });
+    }
+
+    final result = <String, ChatPinState>{};
+    byConv.forEach((cid, entries) {
+      String? activeMessageId;
+      DateTime? activePinnedAt;
+      String? activePinnedById;
+      String? activePinnedByName;
+      DateTime? latestUpdatedAt;
+
+      final seenEvents = <String>{};
+      final mergedEvents = <ChatPinEvent>[];
+
+      for (final entry in entries) {
+        final memberUserId = entry['_member_user_id'] as String?;
+        final updatedAt = DateTime.tryParse(
+          (entry['updated_at'] as String?) ??
+              (entry['pinned_at'] as String?) ??
+              '',
+        )?.toUtc();
+        final entryMsgId = (entry['active_message_id'] as String?)?.trim();
+        final entryById =
+            ((entry['pinned_by_id'] as String?) ?? memberUserId ?? '').trim();
+        final entryByName = (entry['pinned_by_name'] as String?)?.trim();
+
+        final isNewer = latestUpdatedAt == null ||
+            (updatedAt != null && !updatedAt.isBefore(latestUpdatedAt));
+        if (isNewer) {
+          latestUpdatedAt = updatedAt ?? latestUpdatedAt;
+          activeMessageId =
+              (entryMsgId == null || entryMsgId.isEmpty) ? null : entryMsgId;
+          activePinnedAt = activeMessageId == null ? null : updatedAt;
+          activePinnedById = activeMessageId == null || entryById.isEmpty
+              ? null
+              : entryById;
+          activePinnedByName =
+              activeMessageId == null ||
+                      entryByName == null ||
+                      entryByName.isEmpty
+                  ? null
+                  : entryByName;
+        }
+
+        final rawEvents = (entry['events'] as List?) ?? const [];
+        for (final rawEv in rawEvents) {
+          if (rawEv is! Map) {
+            continue;
+          }
+          final ev = rawEv.cast<String, dynamic>();
+          final evMsgId = ((ev['message_id'] as String?) ?? '').trim();
+          if (evMsgId.isEmpty) {
+            continue;
+          }
+          final evAtRaw = (ev['pinned_at'] as String?) ?? '';
+          final evAt = DateTime.tryParse(evAtRaw)?.toUtc();
+          final evById =
+              ((ev['pinned_by_id'] as String?) ?? memberUserId ?? '').trim();
+          final evByName = (ev['pinned_by_name'] as String?)?.trim();
+          final dedupeKey = '$evMsgId|${evAt?.toIso8601String() ?? ''}|$evById';
+          if (seenEvents.add(dedupeKey)) {
+            mergedEvents.add((
+              messageId: evMsgId,
+              pinnedAt: evAt,
+              pinnedById: evById.isEmpty ? null : evById,
+              pinnedByName:
+                  (evByName == null || evByName.isEmpty) ? null : evByName,
+            ));
+          }
+        }
+      }
+
+      mergedEvents.sort((a, b) {
+        final ta = a.pinnedAt;
+        final tb = b.pinnedAt;
+        if (ta == null && tb == null) {
+          return 0;
+        }
+        if (ta == null) {
+          return -1;
+        }
+        if (tb == null) {
+          return 1;
+        }
+        return ta.compareTo(tb);
+      });
+
+      if (activeMessageId != null || mergedEvents.isNotEmpty) {
+        result[cid] = (
+          activeMessageId: activeMessageId,
+          activePinnedAt: activePinnedAt,
+          activePinnedById: activePinnedById,
+          activePinnedByName: activePinnedByName,
+          events: mergedEvents,
+        );
+      }
+    });
+
+    return result;
+  }
+
+  /// Permanently stores a pin or unpin action in Supabase on the signed-in
+  /// user's `conversation_members.notification_preferences` row.
+  Future<void> savePinnedMessageState({
+    required String conversationId,
+    required String? messageId,
+    DateTime? pinnedAt,
+    String? pinnedByName,
+  }) async {
+    final uid = userId;
+    if (uid == null) {
+      return;
+    }
+    final existingRow = await _client
+        .from('conversation_members')
+        .select('notification_preferences')
+        .eq('conversation_id', conversationId)
+        .eq('user_id', uid)
+        .isFilter('left_at', null)
+        .maybeSingle();
+    final prefs = Map<String, dynamic>.from(
+      (existingRow?['notification_preferences'] as Map?)
+              ?.cast<String, dynamic>() ??
+          const <String, dynamic>{},
+    );
+    final prevPin = Map<String, dynamic>.from(
+      (prefs['pinned_message'] as Map?)?.cast<String, dynamic>() ??
+          const <String, dynamic>{},
+    );
+    final prevEvents = List<Map<String, dynamic>>.from(
+      ((prevPin['events'] as List?) ?? const [])
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e.cast<String, dynamic>())),
+    );
+
+    final cleanId =
+        (messageId == null || messageId.trim().isEmpty) ? null : messageId.trim();
+    final cleanName = (pinnedByName ?? '').trim();
+    final effectiveAt = (pinnedAt ?? DateTime.now().toUtc()).toUtc();
+
+    if (cleanId != null) {
+      prevEvents.add({
+        'message_id': cleanId,
+        'pinned_at': effectiveAt.toIso8601String(),
+        'pinned_by_id': uid,
+        if (cleanName.isNotEmpty) 'pinned_by_name': cleanName,
+      });
+      if (prevEvents.length > 50) {
+        prevEvents.removeRange(0, prevEvents.length - 50);
+      }
+    }
+
+    prefs['pinned_message'] = {
+      'active_message_id': cleanId,
+      'updated_at': effectiveAt.toIso8601String(),
+      'pinned_by_id': uid,
+      'pinned_by_name': cleanId == null || cleanName.isEmpty ? null : cleanName,
+      'events': prevEvents,
+    };
+
+    await _client
+        .from('conversation_members')
+        .update({'notification_preferences': prefs})
+        .eq('conversation_id', conversationId)
+        .eq('user_id', uid)
+        .isFilter('left_at', null);
   }
 
   /// Matches the caller's device phone book against registered L2L users via
@@ -1024,6 +1278,7 @@ class L2LRepository {
       params: {'p_phones': phoneToSavedName.keys.toList()},
     ) as List;
     final overrides = await _savedContactsMap();
+    final avatarOverrides = await _contactAvatarOverridesMap();
     final matched = <Contact>[];
     for (final dynamic r in rows) {
       final row = r as Map<String, dynamic>;
@@ -1037,9 +1292,15 @@ class L2LRepository {
           : deviceName.isNotEmpty
               ? deviceName
               : ((row['display_name'] as String?) ?? '');
-      var avatar = (row['avatar_url'] as String?)?.trim();
-      if (avatar != null && avatar.isEmpty) {
-        avatar = null;
+      String? avatar;
+      if (avatarOverrides.containsKey(id)) {
+        final overridden = avatarOverrides[id]!.trim();
+        avatar = overridden.isEmpty ? null : overridden;
+      } else {
+        avatar = (row['avatar_url'] as String?)?.trim();
+        if (avatar != null && avatar.isEmpty) {
+          avatar = null;
+        }
       }
       matched.add(Contact(id: id, name: resolvedName, photoPath: avatar));
     }
@@ -1051,6 +1312,7 @@ class L2LRepository {
     final rows = await _client
         .rpc('search_users', params: {'p_query': query, 'p_limit': 100}) as List;
     final overrides = await _savedContactsMap();
+    final avatarOverrides = await _contactAvatarOverridesMap();
     final phones = <String>[
       for (final ov in overrides.values)
         if (ov.phone.trim().isNotEmpty) ov.phone.trim(),
@@ -1063,11 +1325,17 @@ class L2LRepository {
       final name = (override != null && override.name.isNotEmpty)
           ? override.name
           : ((row['display_name'] as String?) ?? '');
-      var avatar = (row['avatar_url'] as String?)?.trim();
-      if ((avatar == null || avatar.isEmpty) &&
-          override != null &&
-          override.phone.isNotEmpty) {
-        avatar = avatarsByPhone[_phoneSuffix(override.phone)];
+      String? avatar;
+      if (avatarOverrides.containsKey(id)) {
+        final overridden = avatarOverrides[id]!.trim();
+        avatar = overridden.isEmpty ? null : overridden;
+      } else {
+        avatar = (row['avatar_url'] as String?)?.trim();
+        if ((avatar == null || avatar.isEmpty) &&
+            override != null &&
+            override.phone.isNotEmpty) {
+          avatar = avatarsByPhone[_phoneSuffix(override.phone)];
+        }
       }
       return Contact(
         id: id,
@@ -1335,6 +1603,7 @@ class L2LRepository {
         final customName = (row['custom_name'] as String?)?.trim();
         final customPhone = (row['custom_phone'] as String?)?.trim();
         final overrides = await _savedContactsMap();
+        final avatarOverrides = await _contactAvatarOverridesMap();
         final localOverride = overrides[contactId];
         final resolvedCustomName = (customName != null && customName.isNotEmpty)
             ? customName
@@ -1347,6 +1616,11 @@ class L2LRepository {
                 : (localOverride != null && localOverride.phone.isNotEmpty
                     ? localOverride.phone
                     : null);
+        final resolvedAvatar = avatarOverrides.containsKey(contactId)
+            ? (avatarOverrides[contactId]!.isEmpty
+                ? null
+                : avatarOverrides[contactId])
+            : row['avatar_url'] as String?;
         return DirectContactInfo(
           conversationId: conversationId,
           userId: contactId,
@@ -1354,7 +1628,7 @@ class L2LRepository {
           profileName: profileName,
           phone: resolvedCustomPhone ?? profilePhone,
           profilePhone: profilePhone,
-          avatarUrl: row['avatar_url'] as String?,
+          avatarUrl: resolvedAvatar,
           preferredLanguage: row['preferred_language'] as String?,
           customName: resolvedCustomName,
           customPhone: resolvedCustomPhone,
@@ -1389,11 +1663,17 @@ class L2LRepository {
     final profileName = (profile['display_name'] as String?) ?? '';
     final profilePhone = profile['phone'] as String?;
     final overrides = await _savedContactsMap();
+    final avatarOverrides = await _contactAvatarOverridesMap();
     final override = overrides[contactId];
     final customName =
         override != null && override.name.isNotEmpty ? override.name : null;
     final customPhone =
         override != null && override.phone.isNotEmpty ? override.phone : null;
+    final resolvedAvatar = avatarOverrides.containsKey(contactId)
+        ? (avatarOverrides[contactId]!.isEmpty
+            ? null
+            : avatarOverrides[contactId])
+        : profile['avatar_url'] as String?;
 
     final myProfile = await _myProfile(refresh: true);
     final myBlocked = _blockedIdsFromPrivacy(myProfile['privacy_settings']);
@@ -1426,7 +1706,7 @@ class L2LRepository {
       profileName: profileName,
       phone: customPhone ?? profilePhone,
       profilePhone: profilePhone,
-      avatarUrl: profile['avatar_url'] as String?,
+      avatarUrl: resolvedAvatar,
       preferredLanguage: profile['preferred_language'] as String?,
       customName: customName,
       customPhone: customPhone,
@@ -1530,6 +1810,43 @@ class L2LRepository {
           .update({'privacy_settings': privacy}).eq('id', uid);
       _myProfileRow = null;
     }
+  }
+
+  /// Saves a per-user contact avatar override (or empty string when deleted)
+  /// both locally and in the current user's `profiles.privacy_settings`.
+  Future<void> saveContactAvatarOverride({
+    required String contactUserId,
+    required String? avatarUrl,
+  }) async {
+    final uid = userId;
+    if (uid == null) {
+      throw Exception('Not signed in');
+    }
+    final cleanAvatar = (avatarUrl ?? '').trim();
+    (_contactAvatarOverridesCache[uid] ??= <String, String>{})[contactUserId] =
+        cleanAvatar;
+
+    await LocalPreferences.saveContactAvatar(
+      uid,
+      contactUserId: contactUserId,
+      avatarUrl: cleanAvatar,
+    );
+
+    final row = await _myProfile(refresh: true);
+    final privacy = Map<String, dynamic>.from(
+      (row['privacy_settings'] as Map?)?.cast<String, dynamic>() ??
+          const <String, dynamic>{},
+    );
+    final avatars = Map<String, dynamic>.from(
+      (privacy['contact_avatars'] as Map?)?.cast<String, dynamic>() ??
+          const <String, dynamic>{},
+    );
+    avatars[contactUserId] = cleanAvatar;
+    privacy['contact_avatars'] = avatars;
+    await _client
+        .from('profiles')
+        .update({'privacy_settings': privacy}).eq('id', uid);
+    _myProfileRow = null;
   }
 
   Future<void> blockUser(String targetUserId) async {

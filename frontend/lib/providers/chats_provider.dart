@@ -13,6 +13,7 @@ import '../models/chat.dart';
 import '../models/chat_storage_info.dart';
 import '../models/message.dart';
 import 'backend_providers.dart';
+import 'profile_provider.dart';
 import 'settings_provider.dart';
 
 class ChatCleanupState {
@@ -192,6 +193,21 @@ class ChatsNotifier extends Notifier<List<Chat>> {
       final mutedIds = await LocalPreferences.loadMutedChatIds(userId: uid);
       final deletedAtMap =
           await LocalPreferences.loadDeletedChatTimestamps(userId: uid);
+      final localPinnedStates =
+          await LocalPreferences.loadPinnedChatStates(userId: uid);
+      final pinnedMessageStates =
+          Map<String, ChatPinState>.from(localPinnedStates);
+      try {
+        final remotePinnedStates = await repo.fetchPinnedMessageStates();
+        if (remotePinnedStates.isNotEmpty) {
+          pinnedMessageStates.addAll(remotePinnedStates);
+          await LocalPreferences.savePinnedChatStates(
+            pinnedMessageStates,
+            userId: uid,
+          );
+        }
+      } catch (_) {}
+      final myProfileName = (ref.read(profileProvider)?.name ?? '').trim();
 
       final filtered = <Chat>[];
       for (final chat in fetched) {
@@ -210,6 +226,31 @@ class ChatsNotifier extends Notifier<List<Chat>> {
         );
         if (cleared) {
           updated = updated.copyWith(clearLastMessage: true, unreadCount: 0);
+        } else {
+          final pinState = pinnedMessageStates[chat.id];
+          if (pinState != null && pinState.activeMessageId != null) {
+            final pinAt = pinState.activePinnedAt ??
+                pinState.events
+                    .where((e) => e.messageId == pinState.activeMessageId)
+                    .map((e) => e.pinnedAt)
+                    .lastOrNull;
+            final lastAtUtc = updated.lastMessageAt?.toUtc();
+            final pinAtUtc = pinAt?.toUtc();
+            if (pinAtUtc == null ||
+                lastAtUtc == null ||
+                !lastAtUtc.isAfter(pinAtUtc)) {
+              final rawPinner = (pinState.activePinnedByName ?? '').trim();
+              final pinnerName = rawPinner.isNotEmpty
+                  ? rawPinner
+                  : (myProfileName.isNotEmpty ? myProfileName : 'You');
+              updated = updated.copyWith(
+                lastMessage: '$pinnerName pinned a message',
+                lastMessageAt: pinAt ?? updated.lastMessageAt,
+                clearLastMessageSenderName: true,
+                clearLastMessageAttachment: true,
+              );
+            }
+          }
         }
         filtered.add(updated);
       }
@@ -395,6 +436,34 @@ class ChatsNotifier extends Notifier<List<Chat>> {
       for (final chat in source)
         if (chat.id == chatId)
           chat.copyWith(photoPath: photoPath, clearPhotoPath: clear)
+        else
+          chat,
+    ];
+    state = _all;
+  }
+
+  /// Immediately updates a chat's front preview when a message is pinned, or
+  /// refreshes when unpinned so the latest real message preview returns.
+  void setPinnedMessagePreviewLocally(
+    String chatId, {
+    required String? pinnedByName,
+    DateTime? pinnedAt,
+  }) {
+    if (pinnedByName == null) {
+      unawaited(refresh());
+      return;
+    }
+    final actor = pinnedByName.trim().isNotEmpty ? pinnedByName.trim() : 'You';
+    final source = _all.isNotEmpty ? _all : state;
+    _all = [
+      for (final chat in source)
+        if (chat.id == chatId)
+          chat.copyWith(
+            lastMessage: '$actor pinned a message',
+            lastMessageAt: pinnedAt ?? DateTime.now().toUtc(),
+            clearLastMessageSenderName: true,
+            clearLastMessageAttachment: true,
+          )
         else
           chat,
     ];

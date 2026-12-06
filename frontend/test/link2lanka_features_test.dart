@@ -675,7 +675,7 @@ void main() {
       );
 
       expect(find.text('Hello friend'), findsOneWidget);
-      expect(find.text('Translated from Sinhala'), findsOneWidget);
+      expect(find.text('Translated from Sinhala'), findsNothing);
       expect(find.text(AppStrings.showOriginal), findsOneWidget);
       expect(find.text('ආයුබෝවන් යාලුවා'), findsNothing);
 
