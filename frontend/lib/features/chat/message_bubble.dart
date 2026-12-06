@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../../core/constants/app_strings.dart';
@@ -54,13 +56,17 @@ class _MessageBubbleState extends State<MessageBubble> {
     (bg: Color(0xFFF9E2EE), fg: Color(0xFFA62B66)),
   ];
 
-  ({Color bg, Color fg}) _paletteForSender(Message message) {
-    final key = message.senderId ?? message.senderName ?? message.id;
+  ({Color bg, Color fg}) _paletteForKey(String key) {
     var hash = 0;
     for (final unit in key.codeUnits) {
       hash = (hash * 31 + unit) & 0x7fffffff;
     }
     return _senderPalette[hash % _senderPalette.length];
+  }
+
+  ({Color bg, Color fg}) _paletteForSender(Message message) {
+    final key = message.senderId ?? message.senderName ?? message.id;
+    return _paletteForKey(key);
   }
 
   @override
@@ -126,8 +132,90 @@ class _MessageBubbleState extends State<MessageBubble> {
     final formattedSenderPhone =
         PhoneCountries.formatDisplay(message.senderPhone ?? '');
 
+    final maxBubbleWidth = math.min(
+      MediaQuery.sizeOf(context).width * 0.78,
+      340.0,
+    );
+    const horizontalPadding = 11.0;
+    final showFooter =
+        (widget.showTimestamps && message.createdAt != null) || isOutgoing;
+    final timeStr = widget.showTimestamps
+        ? _formatMessageTime(message.createdAt ?? DateTime.now())
+        : '';
+    final statusStr = (isOutgoing && !message.isDeleted)
+        ? _statusLabel(message.status)
+        : '';
+    final footerText = [
+      if (timeStr.isNotEmpty) timeStr,
+      if (statusStr.isNotEmpty) statusStr,
+    ].join(' ');
+    final footerTextStyle = labelStyle?.copyWith(fontSize: 11);
+
+    final timestampRow = showFooter
+        ? Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (widget.showTimestamps)
+                Text(
+                  timeStr,
+                  style: footerTextStyle,
+                ),
+              if (isOutgoing && !message.isDeleted) ...[
+                if (widget.showTimestamps) const SizedBox(width: 4),
+                message.status == DeliveryStatus.failed
+                    ? TextButton(
+                        onPressed: widget.onRetrySend,
+                        style: const ButtonStyle(
+                          minimumSize: WidgetStatePropertyAll(Size(48, 32)),
+                          padding: WidgetStatePropertyAll(EdgeInsets.zero),
+                        ),
+                        child: Text(
+                          statusStr,
+                          style: const TextStyle(color: AppColors.error),
+                        ),
+                      )
+                    : Text(
+                        statusStr,
+                        style: footerTextStyle?.copyWith(
+                          color: message.status == DeliveryStatus.read
+                              ? AppColors.primary
+                              : AppColors.textSecondary,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+              ],
+            ],
+          )
+        : null;
+
+    final replySender = message.replyToSenderName?.trim();
+    final replyAccentColor = (replySender != null &&
+            replySender.isNotEmpty &&
+            replySender != AppStrings.you)
+        ? _paletteForKey(replySender).fg
+        : AppColors.primary;
+    final hasReply = (message.replyPreview?.isNotEmpty ?? false) ||
+        (replySender?.isNotEmpty ?? false);
+    final showSenderRow = widget.isGroup &&
+        !isOutgoing &&
+        widget.showSenderName &&
+        ((message.senderName?.isNotEmpty ?? false) ||
+            formattedSenderPhone.isNotEmpty);
+    final inlineOutgoing = isOutgoing &&
+        !message.isDeleted &&
+        !hasReply &&
+        timestampRow != null &&
+        _fitsOnSingleLine(
+          context: context,
+          text: message.text,
+          style: bodyStyle,
+          trailingText: footerText,
+          trailingStyle: footerTextStyle,
+          maxWidth: maxBubbleWidth - (horizontalPadding * 2),
+        );
+
     final bubbleCard = ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 340),
+      constraints: BoxConstraints(maxWidth: maxBubbleWidth),
       child: GestureDetector(
         onLongPress: message.isDeleted
             ? null
@@ -151,144 +239,161 @@ class _MessageBubbleState extends State<MessageBubble> {
           ),
           child: Padding(
             padding: EdgeInsets.symmetric(
-              horizontal: 14,
-              vertical: widget.compactMode ? 7 : 10,
+              horizontal: horizontalPadding,
+              vertical: widget.compactMode ? 5 : 7,
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (widget.isGroup &&
-                    !isOutgoing &&
-                    widget.showSenderName &&
-                    ((message.senderName?.isNotEmpty ?? false) ||
-                        formattedSenderPhone.isNotEmpty))
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 6),
-                    child: Wrap(
-                      spacing: 8,
-                      crossAxisAlignment: WrapCrossAlignment.center,
+            child: inlineOutgoing
+                ? Row(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      SelectableText(message.text, style: bodyStyle),
+                      const SizedBox(width: 8),
+                      timestampRow,
+                    ],
+                  )
+                : IntrinsicWidth(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        if (message.senderName?.isNotEmpty ?? false)
-                          Text(
-                            message.senderName!,
-                            style: Theme.of(context)
-                                .textTheme
-                                .labelLarge
-                                ?.copyWith(
-                                  color: senderPalette.fg,
-                                  fontSize: 13.5,
-                                  fontWeight: FontWeight.w700,
-                                  letterSpacing: 0.15,
-                                ),
+                        if (showSenderRow)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 4),
+                            child: Align(
+                              alignment: Alignment.centerLeft,
+                              widthFactor: 1.0,
+                              child: Wrap(
+                                spacing: 8,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  if (message.senderName?.isNotEmpty ?? false)
+                                    Text(
+                                      message.senderName!,
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .labelLarge
+                                          ?.copyWith(
+                                            color: senderPalette.fg,
+                                            fontSize: 13.5,
+                                            fontWeight: FontWeight.w700,
+                                            letterSpacing: 0.15,
+                                          ),
+                                    ),
+                                  if (formattedSenderPhone.isNotEmpty)
+                                    Text(
+                                      formattedSenderPhone,
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .labelSmall
+                                          ?.copyWith(
+                                            color: AppColors.textSecondary,
+                                            fontSize: 11.5,
+                                          ),
+                                    ),
+                                ],
+                              ),
+                            ),
                           ),
-                        if (formattedSenderPhone.isNotEmpty)
-                          Text(
-                            formattedSenderPhone,
-                            style: Theme.of(context)
-                                .textTheme
-                                .labelSmall
-                                ?.copyWith(
-                                  color: AppColors.textSecondary,
-                                  fontSize: 11.5,
+                        if (hasReply)
+                          Container(
+                            margin: const EdgeInsets.only(bottom: 5),
+                            padding: const EdgeInsets.fromLTRB(9, 5, 9, 5),
+                            decoration: BoxDecoration(
+                              color: isOutgoing
+                                  ? Colors.black.withValues(alpha: 0.05)
+                                  : AppColors.secondarySurface,
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border(
+                                left: BorderSide(
+                                  color: replyAccentColor,
+                                  width: 3.5,
                                 ),
+                              ),
+                            ),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                if (replySender != null &&
+                                    replySender.isNotEmpty)
+                                  Padding(
+                                    padding: const EdgeInsets.only(bottom: 2),
+                                    child: Text(
+                                      replySender,
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .labelMedium
+                                          ?.copyWith(
+                                            color: replyAccentColor,
+                                            fontWeight: FontWeight.w700,
+                                            fontSize: 12.5,
+                                          ),
+                                    ),
+                                  ),
+                                if (message.replyPreview != null &&
+                                    message.replyPreview!.isNotEmpty)
+                                  Text(
+                                    message.replyPreview!,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .bodySmall
+                                        ?.copyWith(
+                                          color: AppColors.textPrimary
+                                              .withValues(alpha: 0.88),
+                                          fontSize: 13,
+                                          height: 1.32,
+                                        ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        if (message.isDeleted)
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            widthFactor: 1.0,
+                            child: Text(
+                              AppStrings.messageDeleted,
+                              style: labelStyle,
+                            ),
+                          )
+                        else if (isOutgoing)
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            widthFactor: 1.0,
+                            child: SelectableText(
+                              message.text,
+                              style: bodyStyle,
+                            ),
+                          )
+                        else
+                          TranslatedText(
+                            translatedText: message.text,
+                            originalText: message.originalText ?? '',
+                            sourceLanguage: message.sourceLanguage ?? '',
+                            isUncertain: message.isUncertain,
+                            hasFailed: message.hasFailed,
+                            isPending: message.isPending,
+                            fontSize: widget.fontSize,
+                            showTranslationLabel: widget.showTranslationLabels,
+                            onRetry: widget.onRetryTranslation,
+                            showOriginal: _showOriginal,
+                            onToggleOriginal: () =>
+                                setState(() => _showOriginal = !_showOriginal),
+                            trailingFooter: timestampRow,
+                          ),
+                        if ((message.isDeleted || isOutgoing) &&
+                            timestampRow != null)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 2),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.end,
+                              children: [timestampRow],
+                            ),
                           ),
                       ],
                     ),
                   ),
-                if (message.replyPreview != null)
-                  Container(
-                    margin: const EdgeInsets.only(bottom: 6),
-                    padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
-                    decoration: BoxDecoration(
-                      color: isOutgoing
-                          ? Colors.white.withValues(alpha: 0.55)
-                          : AppColors.secondarySurface,
-                      borderRadius: BorderRadius.circular(8),
-                      border: const Border(
-                        left: BorderSide(
-                          color: AppColors.primary,
-                          width: 3,
-                        ),
-                      ),
-                    ),
-                    child: Text(
-                      message.replyPreview!,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: labelStyle,
-                    ),
-                  ),
-                if (message.isDeleted)
-                  Text(AppStrings.messageDeleted, style: labelStyle)
-                else if (isOutgoing)
-                  SelectableText(message.text, style: bodyStyle)
-                else
-                  TranslatedText(
-                    translatedText: message.text,
-                    originalText: message.originalText ?? '',
-                    sourceLanguage: message.sourceLanguage ?? '',
-                    isUncertain: message.isUncertain,
-                    hasFailed: message.hasFailed,
-                    isPending: message.isPending,
-                    fontSize: widget.fontSize,
-                    showTranslationLabel: widget.showTranslationLabels,
-                    onRetry: widget.onRetryTranslation,
-                    showOriginal: _showOriginal,
-                    onToggleOriginal: () =>
-                        setState(() => _showOriginal = !_showOriginal),
-                  ),
-                if ((widget.showTimestamps && message.createdAt != null) ||
-                    isOutgoing)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 4),
-                    child: Align(
-                      alignment: Alignment.centerRight,
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (widget.showTimestamps)
-                            Text(
-                              _formatMessageTime(
-                                message.createdAt ?? DateTime.now(),
-                              ),
-                              style: labelStyle,
-                            ),
-                          if (isOutgoing && !message.isDeleted) ...[
-                            if (widget.showTimestamps) const SizedBox(width: 5),
-                            message.status == DeliveryStatus.failed
-                                ? TextButton(
-                                    onPressed: widget.onRetrySend,
-                                    style: const ButtonStyle(
-                                      minimumSize:
-                                          WidgetStatePropertyAll(Size(48, 32)),
-                                      padding: WidgetStatePropertyAll(
-                                        EdgeInsets.zero,
-                                      ),
-                                    ),
-                                    child: Text(
-                                      _statusLabel(message.status),
-                                      style: const TextStyle(
-                                        color: AppColors.error,
-                                      ),
-                                    ),
-                                  )
-                                : Text(
-                                    _statusLabel(message.status),
-                                    style: labelStyle?.copyWith(
-                                      color:
-                                          message.status == DeliveryStatus.read
-                                              ? AppColors.primary
-                                              : AppColors.textSecondary,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                          ],
-                        ],
-                      ),
-                    ),
-                  ),
-              ],
-            ),
           ),
         ),
       ),
@@ -361,10 +466,41 @@ class _MessageBubbleState extends State<MessageBubble> {
     return Align(
       alignment: isOutgoing ? Alignment.centerRight : Alignment.centerLeft,
       child: Padding(
-        padding: EdgeInsets.symmetric(vertical: widget.compactMode ? 2 : 5),
+        padding: EdgeInsets.symmetric(vertical: widget.compactMode ? 1.5 : 3),
         child: bubbleCard,
       ),
     );
+  }
+
+  bool _fitsOnSingleLine({
+    required BuildContext context,
+    required String text,
+    required TextStyle? style,
+    required String trailingText,
+    required TextStyle? trailingStyle,
+    required double maxWidth,
+  }) {
+    if (text.contains('\n') || text.isEmpty) {
+      return false;
+    }
+    final scaler = MediaQuery.textScalerOf(context);
+    final dir = Directionality.of(context);
+    final bodyPainter = TextPainter(
+      text: TextSpan(text: text, style: style),
+      textDirection: dir,
+      textScaler: scaler,
+      maxLines: 1,
+    )..layout();
+    if (bodyPainter.didExceedMaxLines) {
+      return false;
+    }
+    final trailPainter = TextPainter(
+      text: TextSpan(text: trailingText, style: trailingStyle),
+      textDirection: dir,
+      textScaler: scaler,
+      maxLines: 1,
+    )..layout();
+    return bodyPainter.width + 12 + trailPainter.width <= maxWidth;
   }
 
   void _showActions(BuildContext context, Message message) {

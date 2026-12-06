@@ -8,6 +8,7 @@ import '../../core/constants/app_languages.dart';
 import '../../core/constants/app_strings.dart';
 import '../../core/router/route_names.dart';
 import '../../core/theme/app_colors.dart';
+import '../../core/utils/phone_countries.dart';
 import '../../data/l2l_repository.dart';
 import '../../models/contact.dart';
 import '../../providers/backend_providers.dart';
@@ -15,6 +16,7 @@ import '../../providers/chats_provider.dart';
 import '../../providers/contacts_provider.dart';
 import '../../shared/widgets/app_avatar.dart';
 import '../../shared/widgets/empty_state.dart';
+import '../settings/profile_photo_picker.dart';
 
 /// Group administration: group header, member search/profiles, add/remove
 /// members, promote/demote admins, clear chat history, and exit group.
@@ -36,6 +38,8 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
   bool _loading = true;
   bool _busy = false;
   String? _loadError;
+  bool _hasAvatarOverride = false;
+  String? _localAvatarUrl;
 
   @override
   void initState() {
@@ -157,16 +161,24 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
     }
   }
 
-  List<GroupMember> _sortedFilteredMembers() {
+  List<GroupMember> _sortedFilteredMembers(String? me) {
     final query = _memberQuery.trim().toLowerCase();
     final filtered = _members.where((m) {
       if (query.isEmpty) {
         return true;
       }
       final role = _roleLabel(m.role).toLowerCase();
-      return m.name.toLowerCase().contains(query) || role.contains(query);
+      final phone = (m.phone ?? '').toLowerCase();
+      return m.name.toLowerCase().contains(query) ||
+          role.contains(query) ||
+          phone.contains(query);
     }).toList();
     filtered.sort((a, b) {
+      final aIsMe = me != null && a.userId == me;
+      final bIsMe = me != null && b.userId == me;
+      if (aIsMe != bIsMe) {
+        return aIsMe ? -1 : 1;
+      }
       final rankCmp = _roleRank(a.role).compareTo(_roleRank(b.role));
       if (rankCmp != 0) {
         return rankCmp;
@@ -174,6 +186,61 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
       return a.name.toLowerCase().compareTo(b.name.toLowerCase());
     });
     return filtered;
+  }
+
+  Future<void> _updateGroupAvatar(String groupName, String? avatarUrl) async {
+    final normalized = (avatarUrl ?? '').trim().isEmpty ? null : avatarUrl;
+    setState(() {
+      _hasAvatarOverride = true;
+      _localAvatarUrl = normalized;
+    });
+    ref
+        .read(chatsProvider.notifier)
+        .setChatAvatarLocally(widget.chatId, normalized);
+
+    final repo = ref.read(repositoryProvider);
+    if (repo == null || !repo.isSignedIn || _busy) {
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      await repo.updateGroup(
+        conversationId: widget.chatId,
+        name: groupName,
+        avatarUrl: normalized ?? '',
+      );
+      await _load();
+      await ref.read(chatsProvider.notifier).refresh();
+    } on PostgrestException catch (error) {
+      if (!error.message.toLowerCase().contains('forbidden')) {
+        _showSnack(_errorMessage(error));
+      }
+    } catch (error) {
+      _showSnack(_errorMessage(error));
+    } finally {
+      if (mounted) {
+        setState(() => _busy = false);
+      }
+    }
+  }
+
+  void _showGroupPhotoOptions(String groupName) {
+    showProfilePhotoOptionsSheet(
+      context,
+      onCamera: () async {
+        final cropped = await pickAndCropProfilePhotoFromCamera(context);
+        if (cropped != null && mounted) {
+          await _updateGroupAvatar(groupName, cropped);
+        }
+      },
+      onGallery: () async {
+        final cropped = await pickAndCropProfilePhotoFromGallery(context);
+        if (cropped != null && mounted) {
+          await _updateGroupAvatar(groupName, cropped);
+        }
+      },
+      onDelete: () => _updateGroupAvatar(groupName, null),
+    );
   }
 
   Future<void> _editGroupDetails(String currentName, String? currentDesc) async {
@@ -317,29 +384,58 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
         (myRole == 'owner' || (myRole == 'admin' && member.role == 'member'));
     final languageName =
         AppLanguages.byCode(member.preferredLanguage)?.nativeName;
+    final formattedPhone = PhoneCountries.formatDisplay(member.phone ?? '');
 
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
+      backgroundColor: AppColors.mainSurface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
       builder: (sheetContext) => SafeArea(
         child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
+          padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              AppAvatar(
-                name: member.name,
-                photoPath: member.avatarUrl,
-                radius: 36,
+              Container(
+                padding: const EdgeInsets.all(3),
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: AppColors.primary.withValues(alpha: 0.25),
+                    width: 2,
+                  ),
+                ),
+                child: AppAvatar(
+                  name: member.name,
+                  photoPath: member.avatarUrl,
+                  radius: 38,
+                ),
               ),
               const SizedBox(height: 12),
               Text(
                 isMe ? '${member.name} (${AppStrings.you})' : member.name,
-                style: Theme.of(sheetContext).textTheme.titleLarge,
+                style: Theme.of(sheetContext).textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.textPrimary,
+                    ),
                 textAlign: TextAlign.center,
               ),
-              const SizedBox(height: 6),
+              if (formattedPhone.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Text(
+                  formattedPhone,
+                  style: Theme.of(sheetContext).textTheme.bodyMedium?.copyWith(
+                        color: AppColors.textSecondary,
+                        fontWeight: FontWeight.w500,
+                      ),
+                  textAlign: TextAlign.center,
+                ),
+              ],
+              const SizedBox(height: 10),
               Wrap(
                 spacing: 8,
                 runSpacing: 4,
@@ -350,34 +446,54 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
                     highlighted: member.role != 'member',
                   ),
                   if (languageName != null)
-                    Chip(
-                      label: Text(languageName),
-                      visualDensity: VisualDensity.compact,
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: AppColors.secondarySurface,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: AppColors.border),
+                      ),
+                      child: Text(
+                        languageName,
+                        style: Theme.of(sheetContext)
+                            .textTheme
+                            .labelSmall
+                            ?.copyWith(
+                              color: AppColors.textPrimary,
+                              fontWeight: FontWeight.w600,
+                            ),
+                      ),
                     ),
                 ],
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 18),
               if (!isMe)
-                ListTile(
-                  leading: const Icon(Icons.chat_outlined),
-                  title: const Text(AppStrings.messageMember),
+                _MemberProfileActionTile(
+                  icon: Icons.chat_bubble_outline,
+                  label: AppStrings.messageMember,
+                  iconColor: AppColors.primary,
+                  textColor: AppColors.textPrimary,
+                  backgroundColor: AppColors.secondarySurface,
                   onTap: () {
                     Navigator.pop(sheetContext);
                     _openDirectChat(member.userId);
                   },
                 ),
-              if (canPromote)
-                ListTile(
-                  leading: Icon(
-                    member.role == 'admin'
-                        ? Icons.remove_moderator_outlined
-                        : Icons.admin_panel_settings_outlined,
-                  ),
-                  title: Text(
-                    member.role == 'admin'
-                        ? AppStrings.removeAdmin
-                        : AppStrings.makeAdmin,
-                  ),
+              if (canPromote) ...[
+                const SizedBox(height: 8),
+                _MemberProfileActionTile(
+                  icon: member.role == 'admin'
+                      ? Icons.remove_moderator_outlined
+                      : Icons.admin_panel_settings_outlined,
+                  label: member.role == 'admin'
+                      ? AppStrings.removeAdmin
+                      : AppStrings.makeAdmin,
+                  iconColor: AppColors.primaryDeep,
+                  textColor: AppColors.textPrimary,
+                  backgroundColor: AppColors.secondarySurface,
                   onTap: () {
                     Navigator.pop(sheetContext);
                     _run(
@@ -389,23 +505,21 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
                     );
                   },
                 ),
-              if (canRemove)
-                ListTile(
-                  leading: Icon(
-                    Icons.person_remove_outlined,
-                    color: Theme.of(sheetContext).colorScheme.error,
-                  ),
-                  title: Text(
-                    AppStrings.removeMember,
-                    style: TextStyle(
-                      color: Theme.of(sheetContext).colorScheme.error,
-                    ),
-                  ),
+              ],
+              if (canRemove) ...[
+                const SizedBox(height: 8),
+                _MemberProfileActionTile(
+                  icon: Icons.person_remove_outlined,
+                  label: AppStrings.removeMember,
+                  iconColor: AppColors.error,
+                  textColor: AppColors.error,
+                  backgroundColor: AppColors.error.withValues(alpha: 0.08),
                   onTap: () {
                     Navigator.pop(sheetContext);
                     _confirmRemoveMember(member);
                   },
                 ),
+              ],
             ],
           ),
         ),
@@ -630,18 +744,21 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
         ? _details!.name
         : (chat?.name ?? AppStrings.groupInfo);
     final groupDescription = _details?.description;
-    final groupAvatar = _details?.avatarUrl ?? chat?.photoPath;
+    final groupAvatar = _hasAvatarOverride
+        ? _localAvatarUrl
+        : (_details?.avatarUrl ?? chat?.photoPath);
 
     final myRole = _members
         .where((m) => m.userId == me)
         .map((m) => m.role)
         .firstOrNull;
     final isAdmin = myRole == 'owner' || myRole == 'admin';
-    final visibleMembers = _sortedFilteredMembers();
+    final canChangePhoto = myRole != null || _members.isEmpty;
+    final visibleMembers = _sortedFilteredMembers(me);
     final colorScheme = Theme.of(context).colorScheme;
 
     return Scaffold(
-      backgroundColor: AppColors.mainSurface,
+      backgroundColor: AppColors.chatBackground,
       appBar: AppBar(
         title: const Text(AppStrings.groupInfo),
         actions: [
@@ -684,66 +801,142 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 720),
                     child: ListView(
-                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 20),
                       children: [
                         if (_busy) const LinearProgressIndicator(),
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-                          child: Card(
-                            child: Padding(
-                              padding: const EdgeInsets.all(20),
-                              child: Column(
-                                children: [
-                                  AppAvatar(
-                                    name: groupName,
-                                    photoPath: groupAvatar,
-                                    radius: 40,
-                                    isGroup: true,
-                                  ),
-                                  const SizedBox(height: 12),
-                                  Text(
-                                    groupName,
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .headlineSmall,
-                                    textAlign: TextAlign.center,
-                                  ),
-                                  if (groupDescription != null &&
-                                      groupDescription.trim().isNotEmpty) ...[
-                                    const SizedBox(height: 6),
-                                    Text(
-                                      groupDescription.trim(),
-                                      style: Theme.of(context)
-                                          .textTheme
-                                          .bodyMedium,
-                                      textAlign: TextAlign.center,
-                                    ),
-                                  ],
-                                  const SizedBox(height: 6),
-                                  Text(
-                                    '${_members.length} ${_members.length == 1 ? 'member' : 'members'}',
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .bodySmall
-                                        ?.copyWith(
-                                          color: colorScheme.onSurfaceVariant,
-                                        ),
-                                  ),
-                                ],
-                              ),
+                        Container(
+                          decoration: BoxDecoration(
+                            gradient: const LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [
+                                AppColors.secondarySurface,
+                                AppColors.mainSurface,
+                              ],
                             ),
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(color: AppColors.border),
+                            boxShadow: [
+                              BoxShadow(
+                                color: AppColors.primary.withValues(alpha: 0.06),
+                                blurRadius: 14,
+                                offset: const Offset(0, 4),
+                              ),
+                            ],
+                          ),
+                          padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+                          child: Column(
+                            children: [
+                              GestureDetector(
+                                onTap: canChangePhoto && !_busy
+                                    ? () => _showGroupPhotoOptions(groupName)
+                                    : null,
+                                child: Stack(
+                                  clipBehavior: Clip.none,
+                                  children: [
+                                    Container(
+                                      padding: const EdgeInsets.all(2.5),
+                                      decoration: BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        color: AppColors.mainSurface,
+                                        border: Border.all(
+                                          color: AppColors.primary
+                                              .withValues(alpha: 0.25),
+                                          width: 2,
+                                        ),
+                                      ),
+                                      child: AppAvatar(
+                                        name: groupName,
+                                        photoPath: groupAvatar,
+                                        radius: 36,
+                                        isGroup: true,
+                                      ),
+                                    ),
+                                    if (canChangePhoto)
+                                      Positioned(
+                                        right: -2,
+                                        bottom: -2,
+                                        child: Container(
+                                          width: 28,
+                                          height: 28,
+                                          decoration: BoxDecoration(
+                                            color: AppColors.primary,
+                                            shape: BoxShape.circle,
+                                            border: Border.all(
+                                              color: AppColors.mainSurface,
+                                              width: 2,
+                                            ),
+                                          ),
+                                          child: const Icon(
+                                            Icons.camera_alt,
+                                            size: 14,
+                                            color: Colors.white,
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(height: 10),
+                              Text(
+                                groupName,
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .headlineSmall
+                                    ?.copyWith(
+                                      fontWeight: FontWeight.w700,
+                                      color: AppColors.textPrimary,
+                                    ),
+                                textAlign: TextAlign.center,
+                              ),
+                              if (groupDescription != null &&
+                                  groupDescription.trim().isNotEmpty) ...[
+                                const SizedBox(height: 4),
+                                Text(
+                                  groupDescription.trim(),
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .bodyMedium
+                                      ?.copyWith(color: AppColors.textSecondary),
+                                  textAlign: TextAlign.center,
+                                ),
+                              ],
+                              const SizedBox(height: 8),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: AppColors.outgoingLight,
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                                child: Text(
+                                  '${_members.length} ${_members.length == 1 ? 'member' : 'members'}',
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .labelMedium
+                                      ?.copyWith(
+                                        color: AppColors.primaryDeep,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
+                        const SizedBox(height: 10),
                         if (myRole == null && me != null)
                           Padding(
-                            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                            padding: const EdgeInsets.only(bottom: 12),
                             child: Card(
-                              color: colorScheme.surfaceContainerHighest,
+                              color: AppColors.secondarySurface,
                               child: const Padding(
                                 padding: EdgeInsets.all(12),
                                 child: Row(
                                   children: [
-                                    Icon(Icons.info_outline),
+                                    Icon(Icons.info_outline,
+                                        color: AppColors.primary),
                                     SizedBox(width: 12),
                                     Expanded(
                                       child: Text(AppStrings.leftGroupNotice),
@@ -753,42 +946,27 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
                               ),
                             ),
                           ),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 16),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  '${AppStrings.membersHeading} (${_members.length})',
-                                  style: Theme.of(context)
-                                      .textTheme
-                                      .titleMedium,
-                                ),
-                              ),
-                              if (isAdmin)
-                                FilledButton.tonalIcon(
-                                  style: FilledButton.styleFrom(
-                                    minimumSize: const Size(0, 40),
-                                  ),
-                                  onPressed: _busy ? null : _addMembers,
-                                  icon: const Icon(Icons.person_add_alt_1),
-                                  label: const Text(AppStrings.addMembers),
-                                ),
-                            ],
-                          ),
-                        ),
                         if (isAdmin)
                           Padding(
-                            padding: const EdgeInsets.fromLTRB(16, 10, 16, 2),
-                            child: Card(
-                              margin: EdgeInsets.zero,
+                            padding: const EdgeInsets.only(bottom: 10),
+                            child: Material(
+                              color: AppColors.mainSurface,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(16),
+                                side: const BorderSide(color: AppColors.border),
+                              ),
+                              clipBehavior: Clip.antiAlias,
                               child: ListTile(
+                                dense: true,
                                 leading: CircleAvatar(
                                   backgroundColor: AppColors.secondarySurface,
                                   foregroundColor: AppColors.primary,
                                   child: const Icon(Icons.link),
                                 ),
-                                title: const Text(AppStrings.inviteViaLink),
+                                title: const Text(
+                                  AppStrings.inviteViaLink,
+                                  style: TextStyle(fontWeight: FontWeight.w600),
+                                ),
                                 subtitle: const Text(
                                   AppStrings.inviteViaLinkSubtitle,
                                 ),
@@ -802,80 +980,232 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
                               ),
                             ),
                           ),
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
-                          child: TextField(
-                            controller: _memberSearchController,
-                            onChanged: (value) =>
-                                setState(() => _memberQuery = value),
-                            decoration: InputDecoration(
-                              hintText: AppStrings.searchMembers,
-                              prefixIcon: const Icon(Icons.search),
-                              isDense: true,
-                              suffixIcon: _memberQuery.isEmpty
-                                  ? null
-                                  : IconButton(
-                                      tooltip: AppStrings.clearSearch,
-                                      onPressed: () {
-                                        _memberSearchController.clear();
-                                        setState(() => _memberQuery = '');
-                                      },
-                                      icon: const Icon(Icons.close),
+                        Material(
+                          color: AppColors.mainSurface,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(18),
+                            side: const BorderSide(color: AppColors.border),
+                          ),
+                          clipBehavior: Clip.antiAlias,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  16,
+                                  10,
+                                  12,
+                                  6,
+                                ),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        '${AppStrings.membersHeading} (${_members.length})',
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .titleMedium
+                                            ?.copyWith(
+                                              fontWeight: FontWeight.w700,
+                                              color: AppColors.textPrimary,
+                                            ),
+                                      ),
                                     ),
-                            ),
+                                    if (isAdmin)
+                                      FilledButton.tonalIcon(
+                                        style: FilledButton.styleFrom(
+                                          backgroundColor:
+                                              AppColors.secondarySurface,
+                                          foregroundColor: AppColors.primaryDeep,
+                                          minimumSize: const Size(0, 38),
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 12,
+                                          ),
+                                        ),
+                                        onPressed: _busy ? null : _addMembers,
+                                        icon: const Icon(
+                                          Icons.person_add_alt_1,
+                                          size: 18,
+                                        ),
+                                        label: const Text(AppStrings.addMembers),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  14,
+                                  2,
+                                  14,
+                                  8,
+                                ),
+                                child: SizedBox(
+                                  height: 40,
+                                  child: TextField(
+                                    controller: _memberSearchController,
+                                    style: const TextStyle(fontSize: 14),
+                                    onChanged: (value) =>
+                                        setState(() => _memberQuery = value),
+                                    decoration: InputDecoration(
+                                      hintText: AppStrings.searchMembers,
+                                      hintStyle: const TextStyle(fontSize: 13.5),
+                                      prefixIcon: const Icon(
+                                        Icons.search,
+                                        size: 18,
+                                      ),
+                                      prefixIconConstraints:
+                                          const BoxConstraints(
+                                        minWidth: 36,
+                                        minHeight: 36,
+                                      ),
+                                      isDense: true,
+                                      contentPadding:
+                                          const EdgeInsets.symmetric(
+                                        horizontal: 12,
+                                        vertical: 8,
+                                      ),
+                                      filled: true,
+                                      fillColor: AppColors.secondarySurface,
+                                      border: OutlineInputBorder(
+                                        borderRadius: BorderRadius.circular(20),
+                                        borderSide: const BorderSide(
+                                          color: AppColors.border,
+                                        ),
+                                      ),
+                                      enabledBorder: OutlineInputBorder(
+                                        borderRadius: BorderRadius.circular(20),
+                                        borderSide: const BorderSide(
+                                          color: AppColors.border,
+                                        ),
+                                      ),
+                                      suffixIcon: _memberQuery.isEmpty
+                                          ? null
+                                          : IconButton(
+                                              tooltip: AppStrings.clearSearch,
+                                              padding: EdgeInsets.zero,
+                                              constraints:
+                                                  const BoxConstraints(
+                                                minWidth: 34,
+                                                minHeight: 34,
+                                              ),
+                                              onPressed: () {
+                                                _memberSearchController.clear();
+                                                setState(
+                                                    () => _memberQuery = '');
+                                              },
+                                              icon: const Icon(
+                                                Icons.close,
+                                                size: 18,
+                                              ),
+                                            ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              if (visibleMembers.isEmpty)
+                                const Padding(
+                                  padding: EdgeInsets.symmetric(vertical: 24),
+                                  child: EmptyState(
+                                    message: AppStrings.noMatchingMembers,
+                                    icon: Icons.search_off,
+                                  ),
+                                )
+                              else
+                                for (var i = 0; i < visibleMembers.length; i++) ...[
+                                  if (i > 0)
+                                    const Divider(
+                                      indent: 70,
+                                      height: 1,
+                                    ),
+                                  _buildMemberTile(
+                                    context,
+                                    member: visibleMembers[i],
+                                    me: me,
+                                    myRole: myRole,
+                                    isAdmin: isAdmin,
+                                  ),
+                                ],
+                              const SizedBox(height: 6),
+                            ],
                           ),
                         ),
-                        if (visibleMembers.isEmpty)
-                          const Padding(
-                            padding: EdgeInsets.symmetric(vertical: 24),
-                            child: EmptyState(
-                              message: AppStrings.noMatchingMembers,
-                              icon: Icons.search_off,
-                            ),
-                          )
-                        else
-                          for (final member in visibleMembers)
-                            _buildMemberTile(
-                              context,
-                              member: member,
-                              me: me,
-                              myRole: myRole,
-                              isAdmin: isAdmin,
-                            ),
-                        const Divider(height: 24),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 16,
-                            vertical: 4,
+                        const SizedBox(height: 14),
+                        Material(
+                          color: AppColors.mainSurface,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(18),
+                            side: const BorderSide(color: AppColors.border),
                           ),
-                          child: Text(
-                            AppStrings.groupActions,
-                            style: Theme.of(context).textTheme.titleMedium,
+                          clipBehavior: Clip.antiAlias,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  16,
+                                  14,
+                                  16,
+                                  4,
+                                ),
+                                child: Text(
+                                  AppStrings.groupActions,
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .titleMedium
+                                      ?.copyWith(
+                                        fontWeight: FontWeight.w700,
+                                        color: AppColors.textPrimary,
+                                      ),
+                                ),
+                              ),
+                              ListTile(
+                                leading: CircleAvatar(
+                                  radius: 18,
+                                  backgroundColor:
+                                      AppColors.error.withValues(alpha: 0.1),
+                                  child: Icon(
+                                    Icons.cleaning_services_outlined,
+                                    size: 18,
+                                    color: colorScheme.error,
+                                  ),
+                                ),
+                                title: Text(
+                                  AppStrings.clearChat,
+                                  style: TextStyle(
+                                    color: colorScheme.error,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                onTap: _busy ? null : _clearChat,
+                              ),
+                              if (myRole != null) ...[
+                                const Divider(indent: 68, height: 1),
+                                ListTile(
+                                  leading: CircleAvatar(
+                                    radius: 18,
+                                    backgroundColor:
+                                        AppColors.error.withValues(alpha: 0.1),
+                                    child: Icon(
+                                      Icons.exit_to_app,
+                                      size: 18,
+                                      color: colorScheme.error,
+                                    ),
+                                  ),
+                                  title: Text(
+                                    AppStrings.exitGroup,
+                                    style: TextStyle(
+                                      color: colorScheme.error,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  onTap: _busy
+                                      ? null
+                                      : () => _exitGroup(me, myRole),
+                                ),
+                              ],
+                            ],
                           ),
                         ),
-                        ListTile(
-                          leading: Icon(
-                            Icons.cleaning_services_outlined,
-                            color: colorScheme.error,
-                          ),
-                          title: Text(
-                            AppStrings.clearChat,
-                            style: TextStyle(color: colorScheme.error),
-                          ),
-                          onTap: _busy ? null : _clearChat,
-                        ),
-                        if (myRole != null)
-                          ListTile(
-                            leading: Icon(
-                              Icons.exit_to_app,
-                              color: colorScheme.error,
-                            ),
-                            title: Text(
-                              AppStrings.exitGroup,
-                              style: TextStyle(color: colorScheme.error),
-                            ),
-                            onTap: _busy ? null : () => _exitGroup(me, myRole),
-                          ),
                       ],
                     ),
                   ),
@@ -897,29 +1227,26 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
         (myRole == 'owner' || (myRole == 'admin' && member.role == 'member'));
     final languageName =
         AppLanguages.byCode(member.preferredLanguage)?.nativeName;
+    final formattedPhone = PhoneCountries.formatDisplay(member.phone ?? '');
+    final subtitleText = formattedPhone.isNotEmpty
+        ? formattedPhone
+        : languageName;
 
-    return ListTile(
-      leading: AppAvatar(name: member.name, photoPath: member.avatarUrl),
-      title: Row(
+    final showRoleTag =
+        member.role == 'owner' || member.role == 'admin';
+    final showMenu = isAdmin && (canPromote || canRemove);
+    Widget? trailing;
+    if (showRoleTag || showMenu) {
+      trailing = Row(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Flexible(
-            child: Text(
-              isMe ? '${member.name} (${AppStrings.you})' : member.name,
-              overflow: TextOverflow.ellipsis,
+          if (showRoleTag)
+            _RoleChip(
+              label: _roleLabel(member.role),
+              highlighted: true,
             ),
-          ),
-          const SizedBox(width: 8),
-          _RoleChip(
-            label: _roleLabel(member.role),
-            highlighted: member.role != 'member',
-          ),
-        ],
-      ),
-      subtitle: languageName == null ? null : Text(languageName),
-      onTap: () => _showMemberProfile(member, me: me, myRole: myRole),
-      trailing: (!isAdmin || (!canPromote && !canRemove))
-          ? null
-          : PopupMenuButton<String>(
+          if (showMenu)
+            PopupMenuButton<String>(
               onSelected: (value) {
                 if (value == 'remove') {
                   _confirmRemoveMember(member);
@@ -947,6 +1274,30 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
                   ),
               ],
             ),
+        ],
+      );
+    }
+
+    return ListTile(
+      leading: AppAvatar(name: member.name, photoPath: member.avatarUrl),
+      title: Text(
+        isMe ? '${member.name} (${AppStrings.you})' : member.name,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(fontWeight: FontWeight.w500),
+      ),
+      subtitle: subtitleText == null
+          ? null
+          : Text(
+              subtitleText,
+              style: const TextStyle(
+                color: AppColors.textSecondary,
+                fontSize: 13,
+              ),
+            ),
+      onTap: isMe
+          ? null
+          : () => _showMemberProfile(member, me: me, myRole: myRole),
+      trailing: trailing,
     );
   }
 }
@@ -959,22 +1310,62 @@ class _RoleChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
       decoration: BoxDecoration(
-        color: highlighted
-            ? colorScheme.primaryContainer
-            : colorScheme.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(12),
+        color: highlighted ? AppColors.outgoingLight : AppColors.secondarySurface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: highlighted
+              ? AppColors.primary.withValues(alpha: 0.28)
+              : AppColors.border,
+        ),
       ),
       child: Text(
         label,
         style: Theme.of(context).textTheme.labelSmall?.copyWith(
-              color: highlighted
-                  ? colorScheme.onPrimaryContainer
-                  : colorScheme.onSurfaceVariant,
+              color:
+                  highlighted ? AppColors.primaryDeep : AppColors.textSecondary,
+              fontWeight: FontWeight.w600,
             ),
+      ),
+    );
+  }
+}
+
+class _MemberProfileActionTile extends StatelessWidget {
+  const _MemberProfileActionTile({
+    required this.icon,
+    required this.label,
+    required this.iconColor,
+    required this.textColor,
+    required this.backgroundColor,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final Color iconColor;
+  final Color textColor;
+  final Color backgroundColor;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: backgroundColor,
+      borderRadius: BorderRadius.circular(14),
+      clipBehavior: Clip.antiAlias,
+      child: ListTile(
+        leading: Icon(icon, color: iconColor),
+        title: Text(
+          label,
+          style: TextStyle(
+            color: textColor,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        onTap: onTap,
       ),
     );
   }

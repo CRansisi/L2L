@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:bhasha_bridge/core/constants/app_languages.dart';
 import 'package:bhasha_bridge/core/constants/app_strings.dart';
 import 'package:bhasha_bridge/core/router/route_names.dart';
@@ -17,6 +19,7 @@ import 'package:bhasha_bridge/features/settings/chat_history_screen.dart';
 import 'package:bhasha_bridge/features/settings/chat_storage_detail_screen.dart';
 import 'package:bhasha_bridge/features/settings/edit_profile_screen.dart';
 import 'package:bhasha_bridge/features/settings/notifications_screen.dart';
+import 'package:bhasha_bridge/features/settings/profile_image_crop_screen.dart';
 import 'package:bhasha_bridge/features/settings/settings_screen.dart';
 import 'package:bhasha_bridge/features/settings/storage_screen.dart';
 import 'package:bhasha_bridge/models/app_settings.dart';
@@ -370,6 +373,65 @@ void main() {
       expect(find.text(AppStrings.logOutConfirm), findsOneWidget);
     });
 
+    testWidgets(
+        'ProfileImageCropScreen shows square cropper controls and returns cropped URI on Done',
+        (tester) async {
+      String? result;
+      // 1x1 valid transparent PNG bytes.
+      final pngBytes = Uint8List.fromList([
+        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0,
+        1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137, 0, 0, 0, 13, 73, 68, 65,
+        84, 120, 156, 99, 248, 255, 255, 63, 0, 5, 254, 2, 254, 167, 53, 129,
+        132, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+      ]);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light,
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: ElevatedButton(
+                onPressed: () async {
+                  result = await Navigator.of(context).push<String>(
+                    MaterialPageRoute<String>(
+                      builder: (_) =>
+                          ProfileImageCropScreen(imageBytes: pngBytes),
+                    ),
+                  );
+                },
+                child: const Text('Crop'),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Crop'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.runAsync(() async {
+        await Future<void>.delayed(const Duration(milliseconds: 120));
+      });
+      await tester.pumpAndSettle();
+
+      expect(find.text(AppStrings.cancel), findsOneWidget);
+      expect(find.text(AppStrings.done), findsOneWidget);
+      expect(find.byIcon(Icons.rotate_90_degrees_cw_outlined), findsOneWidget);
+
+      await tester.tap(find.byIcon(Icons.rotate_90_degrees_cw_outlined));
+      await tester.pump();
+
+      await tester.tap(find.text(AppStrings.done));
+      await tester.pump();
+      await tester.runAsync(() async {
+        await Future<void>.delayed(const Duration(milliseconds: 120));
+      });
+      await tester.pumpAndSettle();
+
+      expect(result, isNotNull);
+      expect(result, startsWith('data:image/png;base64,'));
+    });
+
     testWidgets('Full 3-screen Change Number flow validates and updates profile',
         (tester) async {
       const profile = UserProfile(
@@ -610,6 +672,67 @@ void main() {
       await tester.pump();
       expect(find.text('ආයුබෝවන් යාලුවා'), findsNothing);
       expect(find.text(AppStrings.showOriginal), findsOneWidget);
+    });
+
+    testWidgets(
+        'MessageBubble shrink-wraps short messages and shows sender name + whole reply text',
+        (tester) async {
+      final shortMsg = Message(
+        id: 'm_short',
+        text: 'hi',
+        isOutgoing: true,
+        createdAt: DateTime(2026, 1, 1, 9, 27),
+      );
+      final replyMsg = Message(
+        id: 'm_reply',
+        text: 'Sounds good!',
+        isOutgoing: true,
+        replyToId: 'm_orig',
+        replyToSenderName: 'Nirman-Pugoda UOJ',
+        replyPreview:
+            'Innki meeting cancel aagiruchu. Meeting vandhu Tuesday morning poddanm nu potrukaanga. Ellaarum check pannunga.',
+        createdAt: DateTime(2026, 1, 1, 9, 28),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light,
+          home: Scaffold(
+            body: SizedBox(
+              width: 390,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  MessageBubble(
+                    message: shortMsg,
+                    isGroup: false,
+                    showOriginalByDefault: false,
+                  ),
+                  MessageBubble(
+                    message: replyMsg,
+                    isGroup: true,
+                    showOriginalByDefault: false,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+
+      final shortDecoratedFinder = find.descendant(
+        of: find.byType(MessageBubble).first,
+        matching: find.byType(DecoratedBox),
+      );
+      expect(shortDecoratedFinder, findsWidgets);
+      final shortBubbleSize = tester.getSize(shortDecoratedFinder.first);
+      expect(shortBubbleSize.width, lessThan(200));
+
+      expect(find.text('Nirman-Pugoda UOJ'), findsOneWidget);
+      final replyText = tester.widget<Text>(
+        find.text(replyMsg.replyPreview!),
+      );
+      expect(replyText.maxLines, isNull);
     });
 
     testWidgets(

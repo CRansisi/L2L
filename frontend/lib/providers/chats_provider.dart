@@ -171,6 +171,20 @@ class ChatsNotifier extends Notifier<List<Chat>> {
     state = _all;
   }
 
+  /// Immediately updates a conversation's avatar photo in memory.
+  void setChatAvatarLocally(String chatId, String? photoPath) {
+    final source = _all.isNotEmpty ? _all : state;
+    final clear = photoPath == null || photoPath.trim().isEmpty;
+    _all = [
+      for (final chat in source)
+        if (chat.id == chatId)
+          chat.copyWith(photoPath: photoPath, clearPhotoPath: clear)
+        else
+          chat,
+    ];
+    state = _all;
+  }
+
   /// Clears messages in a single chat on this device without affecting others.
   Future<void> clearChat(String chatId) async {
     _clearedIds.add(chatId);
@@ -430,7 +444,12 @@ class MessagesNotifier extends FamilyNotifier<List<Message>, String> {
     _publish();
   }
 
-  Future<void> send(String text, {String? replyToId, String? replyPreview}) async {
+  Future<void> send(
+    String text, {
+    String? replyToId,
+    String? replyPreview,
+    String? replyToSenderName,
+  }) async {
     final repo = ref.read(repositoryProvider);
     if (repo == null) {
       return;
@@ -446,6 +465,7 @@ class MessagesNotifier extends FamilyNotifier<List<Message>, String> {
       createdAt: DateTime.now(),
       replyToId: replyToId,
       replyPreview: replyPreview,
+      replyToSenderName: replyToSenderName,
       sequence: 1 << 30,
     );
     _publish();
