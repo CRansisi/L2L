@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
@@ -16,15 +18,24 @@ class ChatCleanupState {
   const ChatCleanupState({
     this.clearedCutoffs = const {},
     this.clearedCategories = const {},
+    this.clearedItemIds = const {},
+    this.hiddenMessageIds = const {},
   });
 
   final Map<String, int> clearedCutoffs;
   final Map<String, Set<StorageCategory>> clearedCategories;
+  final Map<String, Set<String>> clearedItemIds;
+  final Map<String, Set<String>> hiddenMessageIds;
 
   int cutoffFor(String chatId) => clearedCutoffs[chatId] ?? 0;
 
   Set<StorageCategory> categoriesFor(String chatId) =>
       clearedCategories[chatId] ?? const {};
+
+  Set<String> itemsFor(String chatId) => clearedItemIds[chatId] ?? const {};
+
+  Set<String> hiddenMessagesFor(String chatId) =>
+      hiddenMessageIds[chatId] ?? const {};
 }
 
 class ChatCleanupNotifier extends Notifier<ChatCleanupState> {
@@ -37,9 +48,13 @@ class ChatCleanupNotifier extends Notifier<ChatCleanupState> {
   Future<void> _load() async {
     final cutoffs = await LocalPreferences.loadClearedCutoffs();
     final categories = await LocalPreferences.loadClearedCategories();
+    final items = await LocalPreferences.loadClearedItemIds();
+    final hiddenMsgs = await LocalPreferences.loadHiddenMessageIds();
     state = ChatCleanupState(
       clearedCutoffs: cutoffs,
       clearedCategories: categories,
+      clearedItemIds: items,
+      hiddenMessageIds: hiddenMsgs,
     );
   }
 
@@ -50,12 +65,22 @@ class ChatCleanupNotifier extends Notifier<ChatCleanupState> {
     final nextCats = Map<String, Set<StorageCategory>>.from(
       state.clearedCategories,
     )..remove(chatId);
+    final nextItems = Map<String, Set<String>>.from(
+      state.clearedItemIds,
+    )..remove(chatId);
+    final nextHidden = Map<String, Set<String>>.from(
+      state.hiddenMessageIds,
+    )..remove(chatId);
     state = ChatCleanupState(
       clearedCutoffs: nextCutoffs,
       clearedCategories: nextCats,
+      clearedItemIds: nextItems,
+      hiddenMessageIds: nextHidden,
     );
     await LocalPreferences.saveClearedCutoffs(nextCutoffs);
     await LocalPreferences.saveClearedCategories(nextCats);
+    await LocalPreferences.saveClearedItemIds(nextItems);
+    await LocalPreferences.saveHiddenMessageIds(nextHidden);
   }
 
   Future<void> addClearedCategories(
@@ -72,8 +97,51 @@ class ChatCleanupNotifier extends Notifier<ChatCleanupState> {
     state = ChatCleanupState(
       clearedCutoffs: state.clearedCutoffs,
       clearedCategories: nextCats,
+      clearedItemIds: state.clearedItemIds,
+      hiddenMessageIds: state.hiddenMessageIds,
     );
     await LocalPreferences.saveClearedCategories(nextCats);
+  }
+
+  Future<void> addClearedItems(
+    String chatId,
+    Set<String> itemIds,
+  ) async {
+    if (itemIds.isEmpty) {
+      return;
+    }
+    final nextItems = Map<String, Set<String>>.from(state.clearedItemIds);
+    nextItems[chatId] = {...(nextItems[chatId] ?? const {}), ...itemIds};
+    state = ChatCleanupState(
+      clearedCutoffs: state.clearedCutoffs,
+      clearedCategories: state.clearedCategories,
+      clearedItemIds: nextItems,
+      hiddenMessageIds: state.hiddenMessageIds,
+    );
+    await LocalPreferences.saveClearedItemIds(nextItems);
+  }
+
+  Future<void> hideMessageForMe(
+    String chatId, {
+    String? messageId,
+    String? attachmentId,
+  }) async {
+    final nextHidden = Map<String, Set<String>>.from(state.hiddenMessageIds);
+    if (messageId != null && messageId.isNotEmpty) {
+      nextHidden[chatId] = {...(nextHidden[chatId] ?? const {}), messageId};
+    }
+    final nextItems = Map<String, Set<String>>.from(state.clearedItemIds);
+    if (attachmentId != null && attachmentId.isNotEmpty) {
+      nextItems[chatId] = {...(nextItems[chatId] ?? const {}), attachmentId};
+    }
+    state = ChatCleanupState(
+      clearedCutoffs: state.clearedCutoffs,
+      clearedCategories: state.clearedCategories,
+      clearedItemIds: nextItems,
+      hiddenMessageIds: nextHidden,
+    );
+    await LocalPreferences.saveHiddenMessageIds(nextHidden);
+    await LocalPreferences.saveClearedItemIds(nextItems);
   }
 }
 
@@ -225,24 +293,38 @@ class ChatsNotifier extends Notifier<List<Chat>> {
   }
 
   /// Persists per-user chat clearing on the backend without deleting messages
-  /// for any other participant.
+  /// for any other participant, falling back to local cutoff if needed.
   Future<void> clearChatHistory(String chatId) async {
     final repo = ref.read(repositoryProvider);
     if (repo == null || !repo.isSignedIn) {
+      await clearChat(chatId);
       return;
     }
-    await repo.clearConversationHistory(chatId);
-    _all = [
-      for (final chat in _all)
-        if (chat.id == chatId)
-          chat.copyWith(clearLastMessage: true, unreadCount: 0)
-        else
-          chat,
-    ];
-    state = _all;
-    ref.read(messagesProvider(chatId).notifier).clearLocalMessages();
-    ref.invalidate(messagesProvider(chatId));
-    await refresh();
+    try {
+      await repo.clearConversationHistory(chatId);
+
+      _all = [
+        for (final chat in _all)
+          if (chat.id == chatId)
+            chat.copyWith(clearLastMessage: true, unreadCount: 0)
+          else
+            chat,
+      ];
+      state = _all;
+
+      ref.read(messagesProvider(chatId).notifier).clearLocalMessages();
+      ref.invalidate(messagesProvider(chatId));
+      await refresh();
+    } catch (error) {
+      final msg = error.toString().toLowerCase();
+      if (msg.contains('pgrst202') ||
+          msg.contains('42883') ||
+          msg.contains('clear_conversation_history')) {
+        await clearChat(chatId);
+      } else {
+        rethrow;
+      }
+    }
   }
 }
 
@@ -290,7 +372,13 @@ class MessagesNotifier extends FamilyNotifier<List<Message>, String> {
     if (repo == null || userId == null) {
       return const [];
     }
-    final channel = repo.subscribeChat(arg, _scheduleReload);
+    final channel = repo.subscribeChat(
+      arg,
+      _scheduleReload,
+      onMembershipChange: () {
+        ref.read(chatMembershipTickProvider(arg).notifier).state++;
+      },
+    );
     ref.onDispose(() {
       _debounce?.cancel();
       repo.removeChannel(channel);
@@ -319,12 +407,16 @@ class MessagesNotifier extends FamilyNotifier<List<Message>, String> {
     final cutoff = cleanup.cutoffFor(arg);
     final hideMessages =
         cleanup.categoriesFor(arg).contains(StorageCategory.messages);
+    final hiddenIds = cleanup.hiddenMessagesFor(arg);
 
     final visibleServer = hideMessages
         ? const <Message>[]
         : _server
-            .where((m) =>
-                m.sequence > cutoff || (cutoff == 0 && m.isSystemEvent))
+            .where(
+              (m) =>
+                  (m.sequence > cutoff || (cutoff == 0 && m.isSystemEvent)) &&
+                  !hiddenIds.contains(m.id),
+            )
             .toList();
 
     final serverClientIds = visibleServer
@@ -332,7 +424,10 @@ class MessagesNotifier extends FamilyNotifier<List<Message>, String> {
         .whereType<String>()
         .toSet();
     _outbox.removeWhere((id, m) => serverClientIds.contains(id));
-    state = [...visibleServer, ..._outbox.values];
+    state = [
+      ...visibleServer,
+      ..._outbox.values.where((m) => !hiddenIds.contains(m.id)),
+    ];
   }
 
   List<Message> _mergeTimeline(List<Message> a, List<Message> b) {
@@ -472,6 +567,55 @@ class MessagesNotifier extends FamilyNotifier<List<Message>, String> {
     await _deliver(clientId);
   }
 
+  Future<void> sendImage({
+    required Uint8List bytes,
+    required String fileName,
+    required String mimeType,
+    String caption = '',
+    String? replyToId,
+    String? replyPreview,
+  }) async {
+    final repo = ref.read(repositoryProvider);
+    if (repo == null) {
+      return;
+    }
+    final clientId = _uuid();
+    final previewUri = 'data:$mimeType;base64,${base64Encode(bytes)}';
+    _outbox[clientId] = Message(
+      id: clientId,
+      text: caption.trim().isNotEmpty ? caption.trim() : '📷 Photo',
+      isOutgoing: true,
+      originalText: caption.trim().isNotEmpty ? caption.trim() : '📷 Photo',
+      status: DeliveryStatus.sending,
+      createdAt: DateTime.now(),
+      replyToId: replyToId,
+      replyPreview: replyPreview,
+      sequence: 1 << 30,
+      attachmentUrl: previewUri,
+      attachmentMimeType: mimeType,
+      attachmentFileName: fileName,
+    );
+    _publish();
+    try {
+      await repo.sendImageAttachment(
+        conversationId: arg,
+        clientMessageId: clientId,
+        bytes: bytes,
+        fileName: fileName,
+        mimeType: mimeType,
+        caption: caption,
+        replyToId: replyToId,
+      );
+      await reload();
+    } catch (_) {
+      final msg = _outbox[clientId];
+      if (msg != null) {
+        _outbox[clientId] = msg.copyWith(status: DeliveryStatus.failed);
+        _publish();
+      }
+    }
+  }
+
   /// Retries a failed send with the SAME client id, so it can never duplicate.
   Future<void> retrySend(String clientId) async {
     final message = _outbox[clientId];
@@ -516,3 +660,21 @@ final messagesProvider =
 );
 
 final typingProvider = Provider.family<bool, String>((ref, _) => false);
+
+final chatMembershipTickProvider =
+    StateProvider.family<int, String>((ref, _) => 0);
+
+final chatLanguageProvider =
+    FutureProvider.family<String?, String>((ref, chatId) async {
+  ref.watch(chatMembershipTickProvider(chatId));
+  final userId = ref.watch(sessionUserIdProvider).valueOrNull;
+  final repo = ref.watch(repositoryProvider);
+  if (repo == null || userId == null || !repo.isSignedIn) {
+    return null;
+  }
+  try {
+    return await repo.getConversationLanguage(chatId);
+  } catch (_) {
+    return null;
+  }
+});

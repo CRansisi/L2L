@@ -7,6 +7,7 @@ import '../../core/theme/app_colors.dart';
 import '../../core/utils/phone_countries.dart';
 import '../../models/message.dart';
 import '../../shared/widgets/app_avatar.dart';
+import 'photo_viewer_screen.dart';
 import 'translated_text.dart';
 
 class MessageBubble extends StatefulWidget {
@@ -20,10 +21,19 @@ class MessageBubble extends StatefulWidget {
     this.showTimestamps = true,
     this.showTranslationLabels = true,
     this.compactMode = false,
+    this.selectionMode = false,
+    this.isSelected = false,
+    this.isStarred = false,
+    this.isPinned = false,
+    this.isHighlighted = false,
+    this.onTap,
+    this.onLongPress,
+    this.onReplyTap,
     this.onReply,
     this.onReport,
     this.onRetryTranslation,
     this.onRetrySend,
+    this.onOpenPhoto,
     super.key,
   });
 
@@ -36,10 +46,19 @@ class MessageBubble extends StatefulWidget {
   final bool showTimestamps;
   final bool showTranslationLabels;
   final bool compactMode;
+  final bool selectionMode;
+  final bool isSelected;
+  final bool isStarred;
+  final bool isPinned;
+  final bool isHighlighted;
+  final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
+  final VoidCallback? onReplyTap;
   final VoidCallback? onReply;
   final VoidCallback? onReport;
   final VoidCallback? onRetryTranslation;
   final VoidCallback? onRetrySend;
+  final VoidCallback? onOpenPhoto;
 
   @override
   State<MessageBubble> createState() => _MessageBubbleState();
@@ -204,6 +223,9 @@ class _MessageBubbleState extends State<MessageBubble> {
     final inlineOutgoing = isOutgoing &&
         !message.isDeleted &&
         !hasReply &&
+        message.attachmentUrl == null &&
+        !widget.isStarred &&
+        !widget.isPinned &&
         timestampRow != null &&
         _fitsOnSingleLine(
           context: context,
@@ -217,17 +239,21 @@ class _MessageBubbleState extends State<MessageBubble> {
     final bubbleCard = ConstrainedBox(
       constraints: BoxConstraints(maxWidth: maxBubbleWidth),
       child: GestureDetector(
+        onTap: widget.selectionMode && !message.isDeleted ? widget.onTap : null,
         onLongPress: message.isDeleted
             ? null
-            : () => _showActions(context, message),
+            : (widget.onLongPress ?? () => _showActions(context, message)),
         child: DecoratedBox(
           decoration: BoxDecoration(
             color: bubbleColor,
             borderRadius: radius,
             border: Border.all(
-              color: isOutgoing
-                  ? AppColors.primary.withValues(alpha: 0.14)
-                  : AppColors.border,
+              color: widget.isSelected
+                  ? AppColors.primary
+                  : (isOutgoing
+                      ? AppColors.primary.withValues(alpha: 0.14)
+                      : AppColors.border),
+              width: widget.isSelected ? 1.5 : 1,
             ),
             boxShadow: [
               BoxShadow(
@@ -295,100 +321,162 @@ class _MessageBubbleState extends State<MessageBubble> {
                               ),
                             ),
                           ),
+                        
                         if (hasReply)
-                          Container(
-                            margin: const EdgeInsets.only(bottom: 5),
-                            padding: const EdgeInsets.fromLTRB(9, 5, 9, 5),
-                            decoration: BoxDecoration(
-                              color: isOutgoing
-                                  ? Colors.black.withValues(alpha: 0.05)
-                                  : AppColors.secondarySurface,
-                              borderRadius: BorderRadius.circular(10),
-                              border: Border(
-                                left: BorderSide(
-                                  color: replyAccentColor,
-                                  width: 3.5,
+                          GestureDetector(
+                            onTap: widget.onReplyTap,
+                            child: Container(
+                              margin: const EdgeInsets.only(bottom: 5),
+                              padding: const EdgeInsets.fromLTRB(9, 5, 9, 5),
+                              decoration: BoxDecoration(
+                                color: isOutgoing
+                                    ? Colors.black.withValues(alpha: 0.05)
+                                    : AppColors.secondarySurface,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border(
+                                  left: BorderSide(
+                                    color: replyAccentColor,
+                                    width: 3.5,
+                                  ),
                                 ),
                               ),
-                            ),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                if (replySender != null &&
-                                    replySender.isNotEmpty)
-                                  Padding(
-                                    padding: const EdgeInsets.only(bottom: 2),
-                                    child: Text(
-                                      replySender,
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  if (replySender != null &&
+                                      replySender.isNotEmpty)
+                                    Padding(
+                                      padding:
+                                          const EdgeInsets.only(bottom: 2),
+                                      child: Text(
+                                        replySender,
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .labelMedium
+                                            ?.copyWith(
+                                              color: replyAccentColor,
+                                              fontWeight: FontWeight.w700,
+                                              fontSize: 12.5,
+                                            ),
+                                      ),
+                                    ),
+                                  if (message.replyPreview != null &&
+                                      message.replyPreview!.isNotEmpty)
+                                    Text(
+                                      message.replyPreview!,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
                                       style: Theme.of(context)
                                           .textTheme
-                                          .labelMedium
+                                          .bodySmall
                                           ?.copyWith(
-                                            color: replyAccentColor,
-                                            fontWeight: FontWeight.w700,
-                                            fontSize: 12.5,
+                                            color: AppColors.textPrimary
+                                                .withValues(alpha: 0.88),
+                                            fontSize: 13,
+                                            height: 1.32,
                                           ),
                                     ),
-                                  ),
-                                if (message.replyPreview != null &&
-                                    message.replyPreview!.isNotEmpty)
-                                  Text(
-                                    message.replyPreview!,
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .bodySmall
-                                        ?.copyWith(
-                                          color: AppColors.textPrimary
-                                              .withValues(alpha: 0.88),
-                                          fontSize: 13,
-                                          height: 1.32,
-                                        ),
-                                  ),
-                              ],
+                                ],
+                              ),
                             ),
                           ),
                         if (message.isDeleted)
-                          Align(
-                            alignment: Alignment.centerLeft,
-                            widthFactor: 1.0,
-                            child: Text(
-                              AppStrings.messageDeleted,
-                              style: labelStyle,
-                            ),
+                          Text(
+                            AppStrings.messageDeleted,
+                            style: labelStyle,
                           )
-                        else if (isOutgoing)
-                          Align(
-                            alignment: Alignment.centerLeft,
-                            widthFactor: 1.0,
-                            child: SelectableText(
-                              message.text,
-                              style: bodyStyle,
+                        else ...[
+                          if (message.attachmentUrl != null &&
+                              (message.attachmentMimeType ?? '')
+                                  .startsWith('image/'))
+                            _MessageImageAttachment(
+                              url: message.attachmentUrl!,
+                              title: message.attachmentFileName ?? '',
+                              onTap: widget.selectionMode
+                                  ? (widget.onTap ?? () {})
+                                  : (widget.onOpenPhoto ??
+                                      () => Navigator.of(context).push(
+                                            MaterialPageRoute<void>(
+                                              builder: (_) =>
+                                                  PhotoViewerScreen(
+                                                imageUrl:
+                                                    message.attachmentUrl!,
+                                                fileName:
+                                                    message.attachmentFileName ??
+                                                        'photo.jpg',
+                                                senderName: isOutgoing
+                                                    ? AppStrings.you
+                                                    : (message.senderName ?? ''),
+                                                sentAt: message.createdAt,
+                                                messageId: message.id,
+                                                attachmentId:
+                                                    message.attachmentId,
+                                              ),
+                                            ),
+                                          )),
                             ),
-                          )
-                        else
-                          TranslatedText(
-                            translatedText: message.text,
-                            originalText: message.originalText ?? '',
-                            sourceLanguage: message.sourceLanguage ?? '',
-                            isUncertain: message.isUncertain,
-                            hasFailed: message.hasFailed,
-                            isPending: message.isPending,
-                            fontSize: widget.fontSize,
-                            showTranslationLabel: widget.showTranslationLabels,
-                            onRetry: widget.onRetryTranslation,
-                            showOriginal: _showOriginal,
-                            onToggleOriginal: () =>
-                                setState(() => _showOriginal = !_showOriginal),
-                            trailingFooter: timestampRow,
-                          ),
-                        if ((message.isDeleted || isOutgoing) &&
-                            timestampRow != null)
+                          if (!(message.attachmentUrl != null &&
+                              (message.text.trim() == '📷 Photo' ||
+                                  message.text.trim().isEmpty)))
+                            if (isOutgoing)
+                              widget.selectionMode
+                                  ? Text(message.text, style: bodyStyle)
+                                  : SelectableText(
+                                      message.text,
+                                      style: bodyStyle,
+                                    )
+                            else
+                              IgnorePointer(
+                                ignoring: widget.selectionMode,
+                                child: TranslatedText(
+                                  translatedText: message.text,
+                                  originalText: message.originalText ?? '',
+                                  sourceLanguage:
+                                      message.sourceLanguage ?? '',
+                                  isUncertain: message.isUncertain,
+                                  hasFailed: message.hasFailed,
+                                  isPending: message.isPending,
+                                  fontSize: widget.fontSize,
+                                  showTranslationLabel:
+                                      widget.showTranslationLabels,
+                                  onRetry: widget.onRetryTranslation,
+                                  showOriginal: _showOriginal,
+                                  onToggleOriginal: () => setState(
+                                    () => _showOriginal = !_showOriginal,
+                                  ),
+                                ),
+                              ),
+                        ],
+                        if (timestampRow != null ||
+                            widget.isStarred ||
+                            widget.isPinned)
                           Padding(
-                            padding: const EdgeInsets.only(top: 2),
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.end,
-                              children: [timestampRow],
+                            padding: const EdgeInsets.only(top: 4),
+                            child: Align(
+                              alignment: Alignment.centerRight,
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (widget.isPinned) ...[
+                                    const Icon(
+                                      Icons.push_pin,
+                                      size: 12,
+                                      color: AppColors.primary,
+                                    ),
+                                    const SizedBox(width: 4),
+                                  ],
+                                  if (widget.isStarred) ...[
+                                    const Icon(
+                                      Icons.star,
+                                      size: 12,
+                                      color: AppColors.star,
+                                    ),
+                                    const SizedBox(width: 4),
+                                  ],
+                                  if (timestampRow != null) timestampRow,
+                                ],
+                              ),
                             ),
                           ),
                       ],
@@ -399,75 +487,96 @@ class _MessageBubbleState extends State<MessageBubble> {
       ),
     );
 
-    if (widget.isGroup && !isOutgoing) {
-      return Padding(
-        padding: EdgeInsets.only(
-          top: widget.showSenderAvatar
-              ? (widget.compactMode ? 4 : 8)
-              : (widget.compactMode ? 1 : 2),
-          bottom: widget.compactMode ? 1 : 2,
-        ),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SizedBox(
-              width: 34,
-              child: widget.showSenderAvatar
-                  ? Container(
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        border: Border.all(color: Colors.white, width: 1.5),
-                        boxShadow: [
-                          BoxShadow(
-                            color: AppColors.textPrimary.withValues(alpha: 0.08),
-                            blurRadius: 4,
-                            offset: const Offset(0, 1),
+    final rowContent = (widget.isGroup && !isOutgoing)
+        ? Padding(
+            padding: EdgeInsets.only(
+              top: widget.showSenderAvatar
+                  ? (widget.compactMode ? 4 : 8)
+                  : (widget.compactMode ? 1 : 2),
+              bottom: widget.compactMode ? 1 : 2,
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(
+                  width: 34,
+                  child: widget.showSenderAvatar
+                      ? Container(
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            border: Border.all(color: Colors.white, width: 1.5),
+                            boxShadow: [
+                              BoxShadow(
+                                color: AppColors.textPrimary
+                                    .withValues(alpha: 0.08),
+                                blurRadius: 4,
+                                offset: const Offset(0, 1),
+                              ),
+                            ],
                           ),
-                        ],
-                      ),
-                      child: AppAvatar(
-                        name: message.senderName ?? '',
-                        photoPath: message.senderPhotoPath,
-                        radius: 15.5,
-                        backgroundColor: senderPalette.bg,
-                        foregroundColor: senderPalette.fg,
-                      ),
-                    )
-                  : const SizedBox.shrink(),
+                          child: AppAvatar(
+                            name: message.senderName ?? '',
+                            photoPath: message.senderPhotoPath,
+                            radius: 15.5,
+                            backgroundColor: senderPalette.bg,
+                            foregroundColor: senderPalette.fg,
+                          ),
+                        )
+                      : const SizedBox.shrink(),
+                ),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (showTopTail)
+                        Transform.translate(
+                          offset: const Offset(1, 0),
+                          child: CustomPaint(
+                            size: const Size(8, 12),
+                            painter: _BubbleTailPainter(
+                              fillColor: bubbleColor,
+                              borderColor: AppColors.border,
+                            ),
+                          ),
+                        )
+                      else
+                        const SizedBox(width: 8),
+                      Flexible(child: bubbleCard),
+                    ],
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(width: 8),
-            Flexible(
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (showTopTail)
-                    Transform.translate(
-                      offset: const Offset(1, 0),
-                      child: CustomPaint(
-                        size: const Size(8, 12),
-                        painter: _BubbleTailPainter(
-                          fillColor: bubbleColor,
-                          borderColor: AppColors.border,
-                        ),
-                      ),
-                    )
-                  else
-                    const SizedBox(width: 8),
-                  Flexible(child: bubbleCard),
-                ],
-              ),
+          )
+        : Align(
+            alignment: isOutgoing ? Alignment.centerRight : Alignment.centerLeft,
+            child: Padding(
+              padding: EdgeInsets.symmetric(vertical: widget.compactMode ? 2 : 5),
+              child: bubbleCard,
             ),
-          ],
-        ),
-      );
-    }
+          );
 
-    return Align(
-      alignment: isOutgoing ? Alignment.centerRight : Alignment.centerLeft,
-      child: Padding(
-        padding: EdgeInsets.symmetric(vertical: widget.compactMode ? 1.5 : 3),
-        child: bubbleCard,
+
+    final rowBg = widget.isSelected
+        ? AppColors.primary.withValues(alpha: 0.16)
+        : (widget.isHighlighted
+            ? AppColors.accent.withValues(alpha: 0.18)
+            : Colors.transparent);
+
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onTap: widget.selectionMode && !message.isDeleted ? widget.onTap : null,
+      onLongPress: message.isDeleted ? null : widget.onLongPress,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        decoration: BoxDecoration(
+          color: rowBg,
+          borderRadius: BorderRadius.circular(10),
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: 2),
+        child: rowContent,
       ),
     );
   }
@@ -532,6 +641,52 @@ class _MessageBubbleState extends State<MessageBubble> {
                 },
               ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MessageImageAttachment extends StatelessWidget {
+  const _MessageImageAttachment({
+    required this.url,
+    required this.title,
+    required this.onTap,
+  });
+
+  final String url;
+  final String title;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final provider = AppAvatar.imageProviderFor(url);
+    if (provider == null) {
+      return const SizedBox.shrink();
+    }
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: GestureDetector(
+        onTap: onTap,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(12),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(
+              maxWidth: 260,
+              maxHeight: 240,
+            ),
+            child: Image(
+              image: provider,
+              fit: BoxFit.cover,
+              errorBuilder: (_, _, _) => Container(
+                height: 120,
+                color: AppColors.secondarySurface,
+                child: const Center(
+                  child: Icon(Icons.broken_image_outlined),
+                ),
+              ),
+            ),
+          ),
         ),
       ),
     );

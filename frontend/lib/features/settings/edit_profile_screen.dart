@@ -116,14 +116,15 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
     ref.read(profileProvider.notifier).updateProfile(updated);
 
     final repo = ref.read(repositoryProvider);
-    if (repo != null && repo.isSignedIn && nextPhotoPath == null) {
+    if (repo != null && repo.isSignedIn) {
       try {
         await repo.updateProfile(
           name: updated.name,
           languageCode: updated.preferredLanguage?.code,
-          avatarUrl: null,
+          avatarUrl: nextPhotoPath,
           updateAvatar: true,
         );
+        ref.invalidate(chatsProvider);
       } catch (_) {}
     }
   }
@@ -151,6 +152,8 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
         await repo.updateProfile(
           name: trimmedName,
           languageCode: _language?.code,
+          avatarUrl: _photoPath,
+          updateAvatar: true,
         );
       } catch (_) {
         if (mounted) {

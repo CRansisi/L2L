@@ -8,12 +8,18 @@ class MessageComposer extends StatefulWidget {
   const MessageComposer({
     required this.onSend,
     this.onVoiceTap,
+    this.onPickPhoto,
+    this.onOpenCamera,
+    this.onShareContact,
     this.isRecording = false,
     super.key,
   });
 
   final ValueChanged<String> onSend;
   final VoidCallback? onVoiceTap;
+  final VoidCallback? onPickPhoto;
+  final VoidCallback? onOpenCamera;
+  final VoidCallback? onShareContact;
   final bool isRecording;
 
   @override
@@ -22,6 +28,37 @@ class MessageComposer extends StatefulWidget {
 
 class _MessageComposerState extends State<MessageComposer> {
   final _controller = TextEditingController();
+  bool _showStickers = false;
+
+  static const _stickers = <String>[
+    '🙏 Ayubowan!',
+    '👋 Vanakkam!',
+    '❤️ Thanks!',
+    '😂 Haha!',
+    '👍 Okay',
+    '🎉 Congrats!',
+    '☕ Tea time?',
+    '🔥 Awesome!',
+  ];
+
+  static const _emojis = <String>[
+    '😊',
+    '😂',
+    '❤️',
+    '🙏',
+    '👍',
+    '🎉',
+    '😍',
+    '🔥',
+    '🤝',
+    '👌',
+    '😭',
+    '🥳',
+    '😅',
+    '✨',
+    '🙌',
+    '☕',
+  ];
 
   @override
   void dispose() {
@@ -36,111 +73,317 @@ class _MessageComposerState extends State<MessageComposer> {
     }
     widget.onSend(text);
     _controller.clear();
+    setState(() => _showStickers = false);
+  }
+
+  void _insertText(String value) {
+    final selection = _controller.selection;
+    final current = _controller.text;
+    final start = selection.isValid ? selection.start : current.length;
+    final end = selection.isValid ? selection.end : current.length;
+    final next = current.replaceRange(start, end, value);
+    if (next.length > AppLimits.messageCharacters) {
+      return;
+    }
+    _controller.value = TextEditingValue(
+      text: next,
+      selection: TextSelection.collapsed(offset: start + value.length),
+    );
     setState(() {});
+  }
+
+  void _showAttachmentSheet() {
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            children: [
+              _AttachmentOption(
+                icon: Icons.photo_library_outlined,
+                label: AppStrings.photosTab,
+                color: AppColors.primary,
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  widget.onPickPhoto?.call();
+                },
+              ),
+              _AttachmentOption(
+                icon: Icons.camera_alt_outlined,
+                label: AppStrings.camera,
+                color: AppColors.primaryDeep,
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  widget.onOpenCamera?.call();
+                },
+              ),
+              _AttachmentOption(
+                icon: Icons.person_outline,
+                label: 'Share contact',
+                color: AppColors.accent,
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  widget.onShareContact?.call();
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final canSend = _controller.text.trim().isNotEmpty;
+    final hasText = _controller.text.trim().isNotEmpty;
+    final hasAttachments = widget.onPickPhoto != null ||
+        widget.onOpenCamera != null ||
+        widget.onShareContact != null;
+
     return Container(
       color: AppColors.chatBackground,
       child: SafeArea(
         top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              if (widget.onVoiceTap != null) ...[
-                IconButton(
-                  tooltip: widget.isRecording
-                      ? AppStrings.voiceStopTooltip
-                      : AppStrings.voiceRecordTooltip,
-                  onPressed: widget.onVoiceTap,
-                  icon: Icon(
-                    widget.isRecording ? Icons.stop_circle : Icons.mic_none,
-                    color: widget.isRecording
-                        ? Theme.of(context).colorScheme.error
-                        : null,
-                  ),
-                  constraints:
-                      const BoxConstraints(minWidth: 48, minHeight: 48),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (_showStickers)
+              Container(
+                width: double.infinity,
+                margin: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: AppColors.mainSurface,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: AppColors.border),
                 ),
-                const SizedBox(width: 4),
-              ],
-              Expanded(
-                child: TextField(
-                  controller: _controller,
-                  minLines: 1,
-                  maxLines: 4,
-                  maxLength: AppLimits.messageCharacters,
-                  onChanged: (_) => setState(() {}),
-                  textInputAction: TextInputAction.newline,
-                  decoration: InputDecoration(
-                    hintText: AppStrings.messageHint,
-                    counterText: '',
-                    filled: true,
-                    fillColor: AppColors.mainSurface,
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 18,
-                      vertical: 12,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        for (final sticker in _stickers)
+                          ActionChip(
+                            label: Text(sticker),
+                            backgroundColor: AppColors.secondarySurface,
+                            side: const BorderSide(color: AppColors.border),
+                            onPressed: () {
+                              widget.onSend(sticker);
+                              setState(() => _showStickers = false);
+                            },
+                          ),
+                      ],
                     ),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(24),
-                      borderSide: const BorderSide(color: AppColors.border),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 4,
+                      runSpacing: 4,
+                      children: [
+                        for (final emoji in _emojis)
+                          InkWell(
+                            borderRadius: BorderRadius.circular(8),
+                            onTap: () => _insertText(emoji),
+                            child: Padding(
+                              padding: const EdgeInsets.all(6),
+                              child: Text(
+                                emoji,
+                                style: const TextStyle(fontSize: 20),
+                              ),
+                            ),
+                          ),
+                      ],
                     ),
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(24),
-                      borderSide: const BorderSide(color: AppColors.border),
-                    ),
-                    focusedBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(24),
-                      borderSide: const BorderSide(
-                        color: AppColors.primary,
-                        width: 1.5,
-                      ),
-                    ),
-                  ),
+                  ],
                 ),
               ),
-              const SizedBox(width: 8),
-              Column(
-                mainAxisSize: MainAxisSize.min,
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
-                  if (_controller.text.length > 350)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 4),
-                      child: Semantics(
-                        label: AppStrings.messageCharacterCount(
-                          _controller.text.length,
-                          AppLimits.messageCharacters,
-                        ),
-                        child: Text(
-                          AppStrings.messageCount(
-                            _controller.text.length,
-                            AppLimits.messageCharacters,
+                  Expanded(
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: AppColors.mainSurface,
+                        borderRadius: BorderRadius.circular(24),
+                        border: Border.all(color: AppColors.border),
+                      ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          IconButton(
+                            tooltip: 'Stickers & emoji',
+                            onPressed: () =>
+                                setState(() => _showStickers = !_showStickers),
+                            icon: Icon(
+                              _showStickers
+                                  ? Icons.keyboard_alt_outlined
+                                  : Icons.emoji_emotions_outlined,
+                              color: _showStickers
+                                  ? AppColors.primary
+                                  : AppColors.textSecondary,
+                            ),
+                            constraints: const BoxConstraints(
+                              minWidth: 44,
+                              minHeight: 46,
+                            ),
                           ),
-                          style: Theme.of(context).textTheme.labelSmall,
-                        ),
+                          Expanded(
+                            child: TextField(
+                              controller: _controller,
+                              minLines: 1,
+                              maxLines: 4,
+                              maxLength: AppLimits.messageCharacters,
+                              onChanged: (_) => setState(() {}),
+                              textInputAction: TextInputAction.newline,
+                              decoration: const InputDecoration(
+                                hintText: AppStrings.messageHint,
+                                counterText: '',
+                                border: InputBorder.none,
+                                enabledBorder: InputBorder.none,
+                                focusedBorder: InputBorder.none,
+                                filled: false,
+                                contentPadding: EdgeInsets.symmetric(
+                                  horizontal: 4,
+                                  vertical: 12,
+                                ),
+                              ),
+                            ),
+                          ),
+                          if (hasAttachments)
+                            IconButton(
+                              tooltip: 'Attachments',
+                              onPressed: _showAttachmentSheet,
+                              icon: const Icon(
+                                Icons.attach_file,
+                                color: AppColors.textSecondary,
+                              ),
+                              constraints: const BoxConstraints(
+                                minWidth: 42,
+                                minHeight: 46,
+                              ),
+                            ),
+                          if (widget.onOpenCamera != null)
+                            IconButton(
+                              tooltip: AppStrings.camera,
+                              onPressed: widget.onOpenCamera,
+                              icon: const Icon(
+                                Icons.camera_alt_outlined,
+                                color: AppColors.textSecondary,
+                              ),
+                              constraints: const BoxConstraints(
+                                minWidth: 42,
+                                minHeight: 46,
+                              ),
+                            ),
+                        ],
                       ),
                     ),
-                  Material(
-                    color: canSend
-                        ? AppColors.primary
-                        : AppColors.primary.withValues(alpha: 0.45),
-                    shape: const CircleBorder(),
-                    child: IconButton(
-                      tooltip: AppStrings.send,
-                      onPressed: canSend ? _send : null,
-                      icon: const Icon(Icons.send, color: Colors.white, size: 20),
-                      constraints:
-                          const BoxConstraints(minWidth: 48, minHeight: 48),
-                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (_controller.text.length > 350)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 4),
+                          child: Semantics(
+                            label: AppStrings.messageCharacterCount(
+                              _controller.text.length,
+                              AppLimits.messageCharacters,
+                            ),
+                            child: Text(
+                              AppStrings.messageCount(
+                                _controller.text.length,
+                                AppLimits.messageCharacters,
+                              ),
+                              style: Theme.of(context).textTheme.labelSmall,
+                            ),
+                          ),
+                        ),
+                      Material(
+                        color: (hasText || widget.isRecording)
+                            ? (widget.isRecording
+                                ? AppColors.error
+                                : AppColors.primary)
+                            : AppColors.primary,
+                        shape: const CircleBorder(),
+                        child: IconButton(
+                          tooltip: hasText
+                              ? AppStrings.send
+                              : (widget.isRecording
+                                  ? AppStrings.voiceStopTooltip
+                                  : AppStrings.voiceRecordTooltip),
+                          onPressed: hasText ? _send : widget.onVoiceTap,
+                          icon: Icon(
+                            hasText
+                                ? Icons.send
+                                : (widget.isRecording
+                                    ? Icons.stop
+                                    : Icons.mic_none),
+                            color: Colors.white,
+                            size: 20,
+                          ),
+                          constraints: const BoxConstraints(
+                            minWidth: 48,
+                            minHeight: 48,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
-            ],
-          ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _AttachmentOption extends StatelessWidget {
+  const _AttachmentOption({
+    required this.icon,
+    required this.label,
+    required this.color,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final Color color;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(14),
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            CircleAvatar(
+              radius: 24,
+              backgroundColor: color.withValues(alpha: 0.14),
+              child: Icon(icon, color: color),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              label,
+              style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+            ),
+          ],
         ),
       ),
     );

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -59,12 +61,15 @@ class _CreateAccountScreenState extends ConsumerState<CreateAccountScreen> {
     try {
       final photo = await _picker.pickImage(
         source: ImageSource.gallery,
-        maxWidth: 1024,
-        maxHeight: 1024,
-        imageQuality: 88,
+        maxWidth: 512,
+        maxHeight: 512,
+        imageQuality: 82,
       );
       if (photo != null && mounted) {
-        setState(() => _photoPath = photo.path);
+        final bytes = await photo.readAsBytes();
+        final lower = photo.name.toLowerCase();
+        final mime = lower.endsWith('.png') ? 'image/png' : 'image/jpeg';
+        setState(() => _photoPath = 'data:$mime;base64,${base64Encode(bytes)}');
       }
     } on PlatformException {
       if (mounted) {
@@ -103,6 +108,14 @@ class _CreateAccountScreenState extends ConsumerState<CreateAccountScreen> {
           name: name,
           languageCode: language.code,
         );
+        if (_photoPath != null && _photoPath!.isNotEmpty) {
+          await repo.updateProfile(
+            name: name,
+            languageCode: language.code,
+            avatarUrl: _photoPath,
+            updateAvatar: true,
+          );
+        }
       } catch (_) {
         if (mounted) {
           setState(() => _sending = false);

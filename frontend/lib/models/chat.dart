@@ -4,6 +4,9 @@ class Chat {
     required this.name,
     this.photoPath,
     this.lastMessage,
+    this.lastMessageAt,
+    this.otherUserId,
+    this.otherUserPhone,
     this.unreadCount = 0,
     this.isFavourite = false,
     this.isGroup = false,
@@ -13,6 +16,9 @@ class Chat {
   final String name;
   final String? photoPath;
   final String? lastMessage;
+  final DateTime? lastMessageAt;
+  final String? otherUserId;
+  final String? otherUserPhone;
   final int unreadCount;
   final bool isFavourite;
   final bool isGroup;
@@ -23,6 +29,10 @@ class Chat {
     bool clearPhotoPath = false,
     String? lastMessage,
     bool clearLastMessage = false,
+    DateTime? lastMessageAt,
+    bool clearLastMessageAt = false,
+    String? otherUserId,
+    String? otherUserPhone,
     int? unreadCount,
     bool? isFavourite,
     bool? isGroup,
@@ -32,6 +42,10 @@ class Chat {
       name: name ?? this.name,
       photoPath: clearPhotoPath ? null : (photoPath ?? this.photoPath),
       lastMessage: clearLastMessage ? null : (lastMessage ?? this.lastMessage),
+      lastMessageAt:
+          clearLastMessageAt ? null : (lastMessageAt ?? this.lastMessageAt),
+      otherUserId: otherUserId ?? this.otherUserId,
+      otherUserPhone: otherUserPhone ?? this.otherUserPhone,
       unreadCount: unreadCount ?? this.unreadCount,
       isFavourite: isFavourite ?? this.isFavourite,
       isGroup: isGroup ?? this.isGroup,

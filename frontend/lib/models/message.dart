@@ -20,12 +20,18 @@ class Message {
     this.sequence = 0,
     this.translationId,
     this.status = DeliveryStatus.sent,
+    this.deliveredAt,
+    this.readAt,
     this.replyToId,
     this.replyPreview,
     this.replyToSenderName,
     this.createdAt,
     this.isDeleted = false,
     this.clientMessageId,
+    this.attachmentId,
+    this.attachmentUrl,
+    this.attachmentMimeType,
+    this.attachmentFileName,
     this.eventType,
     this.eventActorId,
     this.eventActorName,
@@ -52,12 +58,18 @@ class Message {
   final int sequence;
   final String? translationId;
   final DeliveryStatus status;
+  final DateTime? deliveredAt;
+  final DateTime? readAt;
   final String? replyToId;
   final String? replyPreview;
   final String? replyToSenderName;
   final DateTime? createdAt;
   final bool isDeleted;
   final String? clientMessageId;
+  final String? attachmentId;
+  final String? attachmentUrl;
+  final String? attachmentMimeType;
+  final String? attachmentFileName;
   final String? eventType;
   final String? eventActorId;
   final String? eventActorName;
@@ -152,12 +164,18 @@ class Message {
         sequence: sequence,
         translationId: translationId,
         status: status ?? this.status,
+        deliveredAt: deliveredAt,
+        readAt: readAt,
         replyToId: replyToId,
         replyPreview: replyPreview,
         replyToSenderName: replyToSenderName,
         createdAt: createdAt,
         isDeleted: isDeleted,
         clientMessageId: clientMessageId,
+        attachmentId: attachmentId,
+        attachmentUrl: attachmentUrl,
+        attachmentMimeType: attachmentMimeType,
+        attachmentFileName: attachmentFileName,
         eventType: eventType,
         eventActorId: eventActorId,
         eventActorName: eventActorName,

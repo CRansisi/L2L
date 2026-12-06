@@ -1,0 +1,881 @@
+import 'dart:convert';
+
+import 'package:bhasha_bridge/core/constants/app_strings.dart';
+import 'package:bhasha_bridge/core/router/route_names.dart';
+import 'package:bhasha_bridge/core/theme/app_theme.dart';
+import 'package:bhasha_bridge/data/l2l_repository.dart';
+import 'package:bhasha_bridge/features/chat/chat_app_bar.dart';
+import 'package:bhasha_bridge/features/chat/chat_media_screen.dart';
+import 'package:bhasha_bridge/features/chat/chat_screen.dart';
+import 'package:bhasha_bridge/features/chat/contact_info_screen.dart';
+import 'package:bhasha_bridge/features/chat/message_composer.dart';
+import 'package:bhasha_bridge/features/chat/photo_send_preview_screen.dart';
+import 'package:bhasha_bridge/features/chat/photo_viewer_screen.dart';
+import 'package:bhasha_bridge/features/home/chat_list_tile.dart';
+import 'package:bhasha_bridge/models/chat.dart';
+import 'package:bhasha_bridge/models/chat_storage_info.dart';
+import 'package:bhasha_bridge/models/contact.dart';
+import 'package:bhasha_bridge/models/message.dart';
+import 'package:bhasha_bridge/providers/backend_providers.dart';
+import 'package:bhasha_bridge/providers/chats_provider.dart';
+import 'package:bhasha_bridge/providers/contacts_provider.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+class _FakeDirectRepo implements L2LRepository {
+  _FakeDirectRepo({
+    required this.currentUserId,
+    required this.contactInfo,
+    this.commonGroups = const [],
+    this.storageInfo,
+  });
+
+  final String currentUserId;
+  DirectContactInfo contactInfo;
+  List<CommonGroup> commonGroups;
+  ChatStorageInfo? storageInfo;
+
+  final List<({String contactUserId, String name, String phone})> savedEdits =
+      [];
+  final List<String> clearedChatIds = [];
+  final List<String> blockedTargets = [];
+  final List<String> unblockedTargets = [];
+  final Map<String, String?> chatLanguages = {};
+  List<ChatLinkItem> links = const [];
+
+  @override
+  String? get userId => currentUserId;
+
+  @override
+  bool get isSignedIn => true;
+
+  @override
+  Future<bool> isActiveMember(String conversationId) async => true;
+
+  @override
+  Future<ConversationDetails?> conversationDetails(
+    String conversationId,
+  ) async =>
+      ConversationDetails(
+        id: conversationId,
+        isGroup: false,
+        name: contactInfo.name,
+        avatarUrl: contactInfo.avatarUrl,
+      );
+
+  @override
+  Future<DirectContactInfo?> fetchDirectContactInfo(
+    String conversationId,
+  ) async =>
+      contactInfo;
+
+  @override
+  Future<DirectBlockStatus> getDirectBlockStatus(
+    String conversationId,
+  ) async =>
+      DirectBlockStatus(
+        otherUserId: contactInfo.userId,
+        blockedByMe: contactInfo.blockedByMe,
+        blockedByOther: contactInfo.blockedByOther,
+      );
+
+  @override
+  Future<List<CommonGroup>> groupsInCommon(String otherUserId) async =>
+      commonGroups;
+
+  @override
+  Future<ChatStorageInfo> fetchChatStorage(
+    Chat chat, {
+    int clearedUpToSequence = 0,
+    Set<StorageCategory> clearedCategories = const {},
+    Set<String> clearedItemIds = const {},
+  }) async =>
+      storageInfo ??
+      ChatStorageInfo(
+        chatId: chat.id,
+        chatName: chat.name,
+        photoPath: chat.photoPath,
+      );
+
+  @override
+  Future<void> saveContactOverride({
+    required String contactUserId,
+    required String name,
+    required String phone,
+  }) async {
+    savedEdits.add((contactUserId: contactUserId, name: name, phone: phone));
+    contactInfo = DirectContactInfo(
+      conversationId: contactInfo.conversationId,
+      userId: contactInfo.userId,
+      name: name,
+      profileName: contactInfo.profileName,
+      phone: phone,
+      profilePhone: contactInfo.profilePhone,
+      avatarUrl: contactInfo.avatarUrl,
+      preferredLanguage: contactInfo.preferredLanguage,
+      customName: name,
+      customPhone: phone,
+      blockedByMe: contactInfo.blockedByMe,
+      blockedByOther: contactInfo.blockedByOther,
+    );
+  }
+
+  @override
+  Future<void> blockUser(String targetUserId) async {
+    blockedTargets.add(targetUserId);
+    contactInfo = DirectContactInfo(
+      conversationId: contactInfo.conversationId,
+      userId: contactInfo.userId,
+      name: contactInfo.name,
+      profileName: contactInfo.profileName,
+      phone: contactInfo.phone,
+      profilePhone: contactInfo.profilePhone,
+      avatarUrl: contactInfo.avatarUrl,
+      preferredLanguage: contactInfo.preferredLanguage,
+      customName: contactInfo.customName,
+      customPhone: contactInfo.customPhone,
+      blockedByMe: true,
+      blockedByOther: contactInfo.blockedByOther,
+    );
+  }
+
+  @override
+  Future<void> unblockUser(String targetUserId) async {
+    unblockedTargets.add(targetUserId);
+    contactInfo = DirectContactInfo(
+      conversationId: contactInfo.conversationId,
+      userId: contactInfo.userId,
+      name: contactInfo.name,
+      profileName: contactInfo.profileName,
+      phone: contactInfo.phone,
+      profilePhone: contactInfo.profilePhone,
+      avatarUrl: contactInfo.avatarUrl,
+      preferredLanguage: contactInfo.preferredLanguage,
+      customName: contactInfo.customName,
+      customPhone: contactInfo.customPhone,
+      blockedByMe: false,
+      blockedByOther: contactInfo.blockedByOther,
+    );
+  }
+
+  @override
+  Future<void> clearConversationHistory(String conversationId) async {
+    clearedChatIds.add(conversationId);
+    storageInfo = ChatStorageInfo(
+      chatId: conversationId,
+      chatName: contactInfo.name,
+    );
+  }
+
+  @override
+  Future<List<ChatLinkItem>> fetchChatLinks(
+    String conversationId, {
+    int clearedUpToSequence = 0,
+    bool hideMessages = false,
+  }) async =>
+      links;
+
+  @override
+  Future<String?> getConversationLanguage(String conversationId) async =>
+      chatLanguages[conversationId];
+
+  @override
+  Future<void> setConversationLanguage(
+    String conversationId,
+    String? languageCode,
+  ) async {
+    chatLanguages[conversationId] = languageCode;
+  }
+
+  @override
+  Future<void> ensureTranslations(String conversationId) async {}
+
+  @override
+  Future<void> kickTranslations() async {}
+
+  @override
+  Future<List<Chat>> listConversations() async => [
+        Chat(
+          id: contactInfo.conversationId,
+          name: contactInfo.name,
+          photoPath: contactInfo.avatarUrl,
+        ),
+      ];
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _TestChatsNotifier extends ChatsNotifier {
+  _TestChatsNotifier(this._initial);
+  final List<Chat> _initial;
+
+  @override
+  List<Chat> build() => _initial;
+
+  @override
+  Future<void> refresh() async {}
+}
+
+class _TestContactsNotifier extends ContactsNotifier {
+  @override
+  List<Contact> build() => const [];
+
+  @override
+  Future<void> refresh() async {}
+}
+
+class _TestMessagesNotifier extends MessagesNotifier {
+  _TestMessagesNotifier(this._initial);
+  final List<Message> _initial;
+
+  @override
+  List<Message> build(String arg) => _initial;
+
+  @override
+  Future<void> reload() async {}
+}
+
+Widget _wrapRouter({
+  required _FakeDirectRepo repo,
+  required Widget home,
+  List<Message>? initialMessages,
+}) {
+  final router = GoRouter(
+    initialLocation: '/',
+    routes: [
+      GoRoute(path: '/', builder: (_, _) => home),
+      GoRoute(
+        path: RouteNames.contactInfo,
+        builder: (_, state) => ContactInfoScreen(
+          chatId: Uri.decodeComponent(state.pathParameters['id'] ?? ''),
+        ),
+      ),
+      GoRoute(
+        path: RouteNames.chatMedia,
+        builder: (_, state) => ChatMediaScreen(
+          chatId: Uri.decodeComponent(state.pathParameters['id'] ?? ''),
+        ),
+      ),
+      GoRoute(
+        path: RouteNames.storageDetail,
+        builder: (_, state) => Scaffold(
+          body: Text('STORAGE_DETAIL:${state.pathParameters['id']}'),
+        ),
+      ),
+      GoRoute(
+        path: RouteNames.chat,
+        builder: (_, state) => Scaffold(
+          body: Text('CHAT:${state.pathParameters['id']}'),
+        ),
+      ),
+    ],
+  );
+  return ProviderScope(
+    overrides: [
+      repositoryProvider.overrideWithValue(repo),
+      sessionUserIdProvider.overrideWith((_) => Stream.value(null)),
+      chatsProvider.overrideWith(
+        () => _TestChatsNotifier([
+          Chat(
+            id: repo.contactInfo.conversationId,
+            name: repo.contactInfo.name,
+          ),
+        ]),
+      ),
+      contactsProvider.overrideWith(_TestContactsNotifier.new),
+      messagesProvider.overrideWith(
+        () => _TestMessagesNotifier(
+          initialMessages ??
+              const [
+                Message(
+                  id: 'm1',
+                  text: 'வணக்கம்',
+                  originalText: 'Vanakkam',
+                  sourceLanguage: 'Tanglish',
+                  isOutgoing: false,
+                  sequence: 1,
+                ),
+              ],
+        ),
+      ),
+    ],
+    child: MaterialApp.router(
+      theme: AppTheme.light,
+      routerConfig: router,
+    ),
+  );
+}
+
+void main() {
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+  });
+
+  testWidgets(
+    'Tapping contact name in direct ChatScreen opens ContactInfoScreen',
+    (tester) async {
+      final repo = _FakeDirectRepo(
+        currentUserId: 'u1',
+        contactInfo: const DirectContactInfo(
+          conversationId: 'd1',
+          userId: 'u2',
+          name: 'Miruba',
+          profileName: 'Miruba',
+          phone: '+94771234567',
+          profilePhone: '+94771234567',
+          preferredLanguage: 'ta',
+        ),
+      );
+
+      await tester.pumpWidget(
+        _wrapRouter(repo: repo, home: const ChatScreen(chatId: 'd1')),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+        find.descendant(
+          of: find.byType(ChatAppBar),
+          matching: find.text('Miruba'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ContactInfoScreen), findsOneWidget);
+      expect(find.text(AppStrings.contactInfo), findsOneWidget);
+      expect(find.text('+94 77 123 4567'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'ContactInfoScreen supports edit contact, shared images, groups in common, clear chat, and block/unblock toggle',
+    (tester) async {
+      final repo = _FakeDirectRepo(
+        currentUserId: 'u1',
+        contactInfo: const DirectContactInfo(
+          conversationId: 'd1',
+          userId: 'u2',
+          name: 'Miruba',
+          profileName: 'Miruba',
+          phone: '+94771234567',
+          profilePhone: '+94771234567',
+          preferredLanguage: 'ta',
+        ),
+        commonGroups: const [
+          CommonGroup(
+            id: 'g1',
+            name: 'LingoNex',
+            memberCount: 4,
+            memberNames: 'Chathumee, Nisansala, Miruba',
+          ),
+        ],
+        storageInfo: const ChatStorageInfo(
+          chatId: 'd1',
+          chatName: 'Miruba',
+          imageCount: 1,
+          imageBytes: 4096,
+          items: [
+            ChatStorageItem(
+              id: 'img1',
+              category: StorageCategory.images,
+              title: 'pic.png',
+              bytes: 4096,
+            ),
+          ],
+        ),
+      );
+
+      await tester.pumpWidget(
+        _wrapRouter(repo: repo, home: const ContactInfoScreen(chatId: 'd1')),
+      );
+      await tester.pumpAndSettle();
+
+      // Profile, personal translation language, media/storage, and groups in common are visible.
+      expect(find.text('Miruba'), findsOneWidget);
+      expect(find.text('+94 77 123 4567'), findsOneWidget);
+      // Edit contact button below profile card was removed (top-right pencil kept).
+      expect(find.text(AppStrings.editContact), findsNothing);
+      expect(find.byIcon(Icons.edit_outlined), findsOneWidget);
+      expect(find.text(AppStrings.personalTranslationLanguage), findsOneWidget);
+      expect(find.text(AppStrings.mediaLinksVoice), findsOneWidget);
+      expect(find.text(AppStrings.manageStorage), findsOneWidget);
+      expect(find.text('pic.png'), findsOneWidget);
+      expect(find.text(AppStrings.groupsInCommonSingle), findsOneWidget);
+      expect(find.text('LingoNex'), findsOneWidget);
+
+      // Personal translation language updates for this chat only.
+      await tester.tap(find.text(AppStrings.personalTranslationLanguage));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('தமிழ்'));
+      await tester.pumpAndSettle();
+      expect(repo.chatLanguages['d1'], 'ta');
+
+      // Edit contact updates name & phone.
+      await tester.tap(find.byIcon(Icons.edit_outlined).first);
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).first, 'Miruba Work');
+      await tester.enterText(find.byType(TextField).last, '+94770001111');
+      await tester.tap(find.text(AppStrings.save));
+      await tester.pumpAndSettle();
+
+      expect(repo.savedEdits.length, 1);
+      expect(repo.savedEdits.first.name, 'Miruba Work');
+      expect(repo.savedEdits.first.phone, '+94770001111');
+      expect(find.text('Miruba Work'), findsOneWidget);
+
+      // Block contact turns button into Unblock {name}.
+      await tester.scrollUntilVisible(
+        find.text('Block Miruba Work'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(find.text('Block Miruba Work'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(AppStrings.block));
+      await tester.pumpAndSettle();
+
+      expect(repo.blockedTargets, ['u2']);
+      expect(find.text('Unblock Miruba Work'), findsOneWidget);
+
+      // Unblock restores Block {name}.
+      await tester.tap(find.text('Unblock Miruba Work'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(AppStrings.unblock));
+      await tester.pumpAndSettle();
+
+      expect(repo.unblockedTargets, ['u2']);
+      expect(find.text('Block Miruba Work'), findsOneWidget);
+
+      // Clear chat clears history.
+      await tester.tap(find.text(AppStrings.clearChat));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(AppStrings.clearChat).last);
+      await tester.pumpAndSettle();
+
+      expect(repo.clearedChatIds, ['d1']);
+    },
+  );
+
+  testWidgets(
+    'ChatScreen disables messaging when blocked by other user and hides unblock option',
+    (tester) async {
+      final repo = _FakeDirectRepo(
+        currentUserId: 'u2',
+        contactInfo: const DirectContactInfo(
+          conversationId: 'd1',
+          userId: 'u1',
+          name: 'Kavishan',
+          profileName: 'Kavishan',
+          blockedByMe: false,
+          blockedByOther: true,
+        ),
+      );
+
+      await tester.pumpWidget(
+        _wrapRouter(repo: repo, home: const ChatScreen(chatId: 'd1')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(MessageComposer), findsNothing);
+      expect(find.text(AppStrings.blockedByOtherNotice), findsOneWidget);
+      expect(find.text(AppStrings.unblock), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'ChatMediaScreen switches between Photos, Links, and Voice tabs',
+    (tester) async {
+      final repo = _FakeDirectRepo(
+        currentUserId: 'u1',
+        contactInfo: const DirectContactInfo(
+          conversationId: 'd1',
+          userId: 'u2',
+          name: 'Miruba',
+          profileName: 'Miruba',
+        ),
+        storageInfo: const ChatStorageInfo(
+          chatId: 'd1',
+          chatName: 'Miruba',
+          imageCount: 1,
+          imageBytes: 2048,
+          voiceCount: 1,
+          voiceBytes: 1024,
+          items: [
+            ChatStorageItem(
+              id: 'img1',
+              category: StorageCategory.images,
+              title: 'sunset.jpg',
+              bytes: 2048,
+            ),
+            ChatStorageItem(
+              id: 'v1',
+              category: StorageCategory.voice,
+              title: 'voice_01.m4a',
+              bytes: 1024,
+            ),
+          ],
+        ),
+      )..links = const [
+          ChatLinkItem(
+            messageId: 'm2',
+            url: 'https://link2lanka.app',
+            messageText: 'Check https://link2lanka.app',
+          ),
+        ];
+
+      await tester.pumpWidget(
+        _wrapRouter(repo: repo, home: const ChatMediaScreen(chatId: 'd1')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('sunset.jpg'), findsOneWidget);
+
+      await tester.tap(find.text('${AppStrings.linksTab} (1)'));
+      await tester.pumpAndSettle();
+      expect(find.text('https://link2lanka.app'), findsOneWidget);
+
+      await tester.tap(find.text('${AppStrings.voiceTab} (1)'));
+      await tester.pumpAndSettle();
+      expect(find.text('voice_01.m4a'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'ChatListTile shows last message and sent time below name, and ChatScreen shows date pills and updated composer',
+    (tester) async {
+      final now = DateTime.now();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light,
+          home: Scaffold(
+            body: ChatListTile(
+              chat: Chat(
+                id: 'd1',
+                name: 'Miruba',
+                lastMessage: 'Peace be upon you',
+                lastMessageAt: now,
+              ),
+              onTap: () {},
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('Miruba'), findsOneWidget);
+      expect(find.text('Peace be upon you'), findsOneWidget);
+      final hh = now.hour.toString().padLeft(2, '0');
+      final mm = now.minute.toString().padLeft(2, '0');
+      expect(find.text('$hh:$mm'), findsOneWidget);
+
+      final repo = _FakeDirectRepo(
+        currentUserId: 'u1',
+        contactInfo: const DirectContactInfo(
+          conversationId: 'd1',
+          userId: 'u2',
+          name: 'Miruba',
+          profileName: 'Miruba',
+        ),
+      );
+      await tester.pumpWidget(
+        _wrapRouter(repo: repo, home: const ChatScreen(chatId: 'd1')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byIcon(Icons.emoji_emotions_outlined), findsOneWidget);
+      expect(find.byIcon(Icons.attach_file), findsOneWidget);
+      expect(find.byIcon(Icons.mic_none), findsOneWidget);
+
+      await tester.tap(find.byIcon(Icons.attach_file));
+      await tester.pumpAndSettle();
+      expect(find.text(AppStrings.photosTab), findsOneWidget);
+      expect(find.text(AppStrings.camera), findsOneWidget);
+      expect(find.text('Share contact'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'PhotoSendPreviewScreen shows confirmation caption bar, caps at 5 photos, rotates, and returns selected photos',
+    (tester) async {
+      final pngBytes = base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
+      );
+      final initial = List.generate(
+        6,
+        (i) => PendingPhotoItem(
+          bytes: pngBytes,
+          fileName: 'photo_$i.png',
+          mimeType: 'image/png',
+        ),
+      );
+      List<PendingPhotoItem>? result;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light,
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: ElevatedButton(
+                onPressed: () async {
+                  result = await Navigator.push<List<PendingPhotoItem>>(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => PhotoSendPreviewScreen(
+                        initialPhotos: initial,
+                        recipientName: 'Miruba',
+                      ),
+                    ),
+                  );
+                },
+                child: const Text('Open preview'),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Open preview'));
+      await tester.pumpAndSettle();
+
+      // Capped to 5 photos and displays Cancel, Download, Rotate, Sticker, Pencil.
+      expect(find.text('1/5'), findsOneWidget);
+      expect(find.text('Miruba'), findsOneWidget);
+      expect(find.text('Add a caption...'), findsOneWidget);
+      expect(find.byTooltip(AppStrings.cancel), findsOneWidget);
+      expect(find.byTooltip(AppStrings.download), findsOneWidget);
+      expect(find.byTooltip('Rotate'), findsOneWidget);
+      expect(find.byTooltip('Sticker'), findsOneWidget);
+      expect(find.byTooltip('Pencil'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Sticker'));
+      await tester.pumpAndSettle();
+      expect(find.text('🙏 Ayubowan!'), findsOneWidget);
+      await tester.tap(find.text('🙏 Ayubowan!'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Undo'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Pencil'));
+      await tester.pumpAndSettle();
+      await tester.drag(find.byType(InteractiveViewer), const Offset(40, 40));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('Rotate'));
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), 'See this photo');
+      await tester.tap(find.byIcon(Icons.send));
+      await tester.pumpAndSettle();
+
+      expect(result, isNotNull);
+      expect(result!.length, 5);
+      expect(result!.first.caption, 'See this photo');
+      expect(result!.first.stickers, isNotEmpty);
+      expect(result!.first.strokes, isNotEmpty);
+    },
+  );
+
+  testWidgets(
+    'PhotoViewerScreen shows 3 top actions, 3-dots menu items, and Delete for me confirmation',
+    (tester) async {
+      const dataUrl =
+          'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+      final repo = _FakeDirectRepo(
+        currentUserId: 'u1',
+        contactInfo: const DirectContactInfo(
+          conversationId: 'd1',
+          userId: 'u2',
+          name: 'Miruba',
+          profileName: 'Miruba',
+        ),
+      );
+
+      await tester.pumpWidget(
+        _wrapRouter(
+          repo: repo,
+          home: PhotoViewerScreen(
+            imageUrl: dataUrl,
+            fileName: 'schedule.png',
+            senderName: 'You',
+            sentAt: DateTime(2026, 12, 2, 19, 27),
+            chatId: 'd1',
+            messageId: 'm1',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('You'), findsOneWidget);
+      expect(find.text('2 December, 19:27'), findsOneWidget);
+      expect(find.byIcon(Icons.download_outlined), findsOneWidget);
+      expect(find.byIcon(Icons.shortcut), findsOneWidget);
+      expect(find.byTooltip('More options'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('More options'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Edit'), findsOneWidget);
+      expect(find.text('Share'), findsOneWidget);
+      expect(find.text('Star'), findsOneWidget);
+      expect(find.text('Show in chat'), findsOneWidget);
+      expect(find.text('Rotate'), findsOneWidget);
+      expect(find.text('Delete'), findsOneWidget);
+
+      await tester.tap(find.text('Delete'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Delete for me'), findsOneWidget);
+      expect(find.text(AppStrings.cancel), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'PhotoViewerScreen navigates across multiple shared photos via swipe and next button',
+    (tester) async {
+      const dataUrl =
+          'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+      final repo = _FakeDirectRepo(
+        currentUserId: 'u1',
+        contactInfo: const DirectContactInfo(
+          conversationId: 'd1',
+          userId: 'u2',
+          name: 'Miruba',
+          profileName: 'Miruba',
+        ),
+      );
+
+      await tester.pumpWidget(
+        _wrapRouter(
+          repo: repo,
+          home: PhotoViewerScreen(
+            items: [
+              PhotoViewerItem(
+                imageUrl: dataUrl,
+                fileName: 'first.png',
+                senderName: 'You',
+                sentAt: DateTime(2026, 12, 2, 19, 27),
+                chatId: 'd1',
+                messageId: 'm1',
+              ),
+              PhotoViewerItem(
+                imageUrl: dataUrl,
+                fileName: 'second.png',
+                senderName: 'Miruba',
+                sentAt: DateTime(2026, 12, 2, 19, 30),
+                chatId: 'd1',
+                messageId: 'm2',
+              ),
+            ],
+            initialIndex: 0,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('You'), findsOneWidget);
+      expect(find.textContaining('1 / 2'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Next photo'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Miruba'), findsOneWidget);
+      expect(find.textContaining('2 / 2'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'ChatScreen long-press shows selection bar with back, count, reply, star, delete, forward, and 3-dots (Info, Copy, Pin)',
+    (tester) async {
+      final repo = _FakeDirectRepo(
+        currentUserId: 'u1',
+        contactInfo: const DirectContactInfo(
+          conversationId: 'd1',
+          userId: 'u2',
+          name: 'Miruba',
+          profileName: 'Miruba',
+        ),
+      );
+
+      await tester.pumpWidget(
+        _wrapRouter(
+          repo: repo,
+          home: const ChatScreen(chatId: 'd1'),
+          initialMessages: [
+            const Message(
+              id: 'm1',
+              text: 'Hello first',
+              isOutgoing: false,
+              sequence: 1,
+            ),
+            Message(
+              id: 'm2',
+              text: 'Hello second',
+              isOutgoing: true,
+              sequence: 2,
+              status: DeliveryStatus.read,
+              deliveredAt: DateTime(2026, 12, 6, 5, 10),
+              readAt: DateTime(2026, 12, 6, 5, 11),
+            ),
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.longPress(find.text('Hello first'));
+      await tester.pumpAndSettle();
+
+      expect(find.byTooltip(AppStrings.clearSelection), findsOneWidget);
+      expect(find.text('1'), findsOneWidget);
+      expect(find.byTooltip(AppStrings.reply), findsOneWidget);
+      expect(find.byTooltip('Star'), findsOneWidget);
+      expect(find.byTooltip(AppStrings.delete), findsOneWidget);
+      expect(find.byTooltip('Forward'), findsOneWidget);
+      expect(find.byTooltip('More options'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('More options'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Info'), findsOneWidget);
+      expect(find.text('Copy'), findsOneWidget);
+      expect(find.text('Pin'), findsOneWidget);
+
+      await tester.tap(find.text('Pin'));
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.push_pin), findsAtLeastNWidgets(1));
+      expect(find.text('You pinned a message.'), findsOneWidget);
+
+      await tester.tap(find.text('You pinned a message.'));
+      await tester.pumpAndSettle();
+
+      // Unpinning removes active banner, but "You pinned a message." remains in chat.
+      await tester.tap(find.byTooltip('Unpin'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Unpin'), findsNothing);
+      expect(find.text('You pinned a message.'), findsOneWidget);
+
+      // Message Info displays the message + Read & Delivered times only.
+      await tester.longPress(find.text('Hello second'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('More options'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Info'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Message info'), findsOneWidget);
+      expect(find.text('Hello second'), findsAtLeastNWidgets(2));
+      expect(find.text('Read'), findsOneWidget);
+      expect(find.text('Delivered'), findsOneWidget);
+      expect(find.textContaining('05:11'), findsOneWidget);
+      expect(find.textContaining('05:10'), findsOneWidget);
+      await tester.tap(find.text('Close'));
+      await tester.pumpAndSettle();
+
+      // Multi-select increments count cleanly.
+      await tester.longPress(find.text('Hello first'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Hello second'));
+      await tester.pumpAndSettle();
+      expect(find.text('2'), findsOneWidget);
+    },
+  );
+}

@@ -269,6 +269,69 @@ abstract final class AppStrings {
   static const voiceMicDenied =
       'Microphone permission is needed to record voice snippets.';
   static const voiceAvailableInChat = 'Available in chat composer';
+  static const contactInfo = 'Contact info';
+  static const editContact = 'Edit contact';
+  static const contactUpdated = 'Contact updated.';
+  static const contactUpdatedWithPhone =
+      'Contact updated in Link2Lanka and your phone contacts.';
+  static const contactUpdatedPhonePermissionDenied =
+      'Saved in Link2Lanka. Allow contacts access to update your phone contacts.';
+  static const contactUpdatedPhoneDesktopNote =
+      'Saved in Link2Lanka (phone address book sync runs on mobile devices).';
+  static const mediaAndStorage = 'Media & storage';
+  static const sharedImages = 'Shared images';
+  static const noSharedImages = 'No images shared in this chat yet.';
+  static const groupsInCommonSingle = '1 group in common';
+  static const groupsInCommonPlural = '{count} groups in common';
+  static const noGroupsInCommon = 'No groups in common';
+  static const blockContact = 'Block {name}';
+  static const unblockContact = 'Unblock {name}';
+  static const block = 'Block';
+  static const unblock = 'Unblock';
+  static const blockConfirmTitle = 'Block {name}?';
+  static const blockConfirmMessage =
+      'Blocked contacts will no longer be able to send you messages.';
+  static const unblockConfirmTitle = 'Unblock {name}?';
+  static const unblockConfirmMessage =
+      'You and {name} will be able to send messages to each other again.';
+  static const contactBlocked = '{name} has been blocked.';
+  static const contactUnblocked = '{name} has been unblocked.';
+  static const youBlockedContact = 'You blocked this contact.';
+  static const blockedByOtherNotice =
+      'You cannot send messages to this contact.';
+  static const chatBlockedError =
+      'Messages cannot be sent because this chat is blocked.';
+  static const phoneNumberUnavailable = 'Phone number unavailable';
+  static const contactActions = 'Chat options';
+  static const personalTranslationLanguage = 'Personal translation language';
+  static const personalTranslationLanguageSubtitle =
+      'Translate messages in this chat into your chosen language without changing other chats.';
+  static const useGlobalLanguage = 'Use default language ({language})';
+  static const translationLanguageUpdated =
+      'Translation language updated for this chat.';
+  static const mediaLinksVoice = 'Media, links & voice';
+  static const photosTab = 'Photos';
+  static const linksTab = 'Links';
+  static const voiceTab = 'Voice';
+  static const noLinksShared = 'No links shared in this chat yet.';
+  static const noVoiceMessages = 'No voice messages shared in this chat yet.';
+  static const linkCopied = 'Link copied to clipboard.';
+  static const sortBy = 'Sort';
+  static const sortNewest = 'Newest';
+  static const sortOldest = 'Oldest';
+  static const sortLargest = 'Largest';
+  static const download = 'Download';
+  static const clearSelection = 'Clear selection';
+  static const selectAll = 'Select all';
+  static const delete = 'Delete';
+  static const deleteSelectedItemsTitle = 'Delete selected items?';
+  static const deleteSelectedItemsWarning =
+      'Selected media items will be removed from this chat without affecting other conversations.';
+  static const downloadStarted = 'Downloading selected items…';
+  static const downloadUnavailable =
+      'Download unavailable for this item.';
+  static const noPhotosInStorage = 'No photos in storage for this chat.';
+  static const noVoiceInStorage = 'No voice messages in storage for this chat.';
   static const inviteViaLink = 'Invite via link';
   static const inviteViaLinkSubtitle =
       'Share a link to let people join this group';

@@ -14,9 +14,34 @@ class ChatListTile extends StatelessWidget {
   final Chat chat;
   final VoidCallback onTap;
 
+  String _formatChatTime(DateTime? timestamp) {
+    if (timestamp == null) {
+      return '';
+    }
+    final local = timestamp.toLocal();
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final msgDay = DateTime(local.year, local.month, local.day);
+    if (msgDay == today) {
+      final hh = local.hour.toString().padLeft(2, '0');
+      final mm = local.minute.toString().padLeft(2, '0');
+      return '$hh:$mm';
+    }
+    final yesterday = today.subtract(const Duration(days: 1));
+    if (msgDay == yesterday) {
+      return 'Yesterday';
+    }
+    final dd = local.day.toString().padLeft(2, '0');
+    final mo = local.month.toString().padLeft(2, '0');
+    return '$dd/$mo';
+  }
+
   @override
   Widget build(BuildContext context) {
     final hasUnread = chat.unreadCount > 0;
+    final lastMsg = (chat.lastMessage ?? '').trim();
+    final timeLabel = _formatChatTime(chat.lastMessageAt);
+
     return ListTile(
       minTileHeight: 74,
       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
@@ -46,20 +71,42 @@ class ChatListTile extends StatelessWidget {
             ),
         ],
       ),
-      subtitle: Padding(
-        padding: const EdgeInsets.only(top: 2),
-        child: Text(
-          chat.lastMessage ?? '',
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: hasUnread
-                    ? AppColors.textPrimary
-                    : AppColors.textSecondary,
-                fontWeight: hasUnread ? FontWeight.w500 : FontWeight.w400,
+      subtitle: (lastMsg.isNotEmpty || timeLabel.isNotEmpty)
+          ? Padding(
+              padding: const EdgeInsets.only(top: 3),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      lastMsg,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: hasUnread
+                                ? AppColors.textPrimary
+                                : AppColors.textSecondary,
+                            fontWeight:
+                                hasUnread ? FontWeight.w500 : FontWeight.w400,
+                          ),
+                    ),
+                  ),
+                  if (timeLabel.isNotEmpty) ...[
+                    const SizedBox(width: 8),
+                    Text(
+                      timeLabel,
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                            color: hasUnread
+                                ? AppColors.primaryDeep
+                                : AppColors.textSecondary,
+                            fontWeight:
+                                hasUnread ? FontWeight.w600 : FontWeight.w400,
+                          ),
+                    ),
+                  ],
+                ],
               ),
-        ),
-      ),
+            )
+          : null,
       trailing: hasUnread
           ? Container(
               constraints: const BoxConstraints(minWidth: 24, minHeight: 24),
