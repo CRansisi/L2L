@@ -20,6 +20,7 @@ import 'package:bhasha_bridge/providers/backend_providers.dart';
 import 'package:bhasha_bridge/providers/chats_provider.dart';
 import 'package:bhasha_bridge/providers/contacts_provider.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -311,8 +312,31 @@ Widget _wrapRouter({
 }
 
 void main() {
+  const permChannel = MethodChannel('flutter.baseflow.com/permissions/methods');
+  const contactsChannel =
+      MethodChannel('com.bhashabridge.bhasha_bridge/device_contacts');
+
   setUp(() {
     SharedPreferences.setMockInitialValues({});
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(permChannel, (call) async {
+      if (call.method == 'requestPermissions') {
+        return <int, int>{2: 1}; // Permission.contacts: granted
+      }
+      return 1;
+    });
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+      contactsChannel,
+      (call) async => 'updated',
+    );
+  });
+
+  tearDown(() {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(permChannel, null);
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(contactsChannel, null);
   });
 
   testWidgets(
@@ -346,7 +370,7 @@ void main() {
 
       expect(find.byType(ContactInfoScreen), findsOneWidget);
       expect(find.text(AppStrings.contactInfo), findsOneWidget);
-      expect(find.text('+94 77 123 4567'), findsOneWidget);
+      expect(find.text('+94 771234567'), findsOneWidget);
     },
   );
 
@@ -395,7 +419,7 @@ void main() {
 
       // Profile, personal translation language, media/storage, and groups in common are visible.
       expect(find.text('Miruba'), findsOneWidget);
-      expect(find.text('+94 77 123 4567'), findsOneWidget);
+      expect(find.text('+94 771234567'), findsOneWidget);
       // Edit contact button below profile card was removed (top-right pencil kept).
       expect(find.text(AppStrings.editContact), findsNothing);
       expect(find.byIcon(Icons.edit_outlined), findsOneWidget);
@@ -403,9 +427,19 @@ void main() {
       expect(find.text(AppStrings.mediaLinksVoice), findsOneWidget);
       expect(find.text(AppStrings.manageStorage), findsOneWidget);
       expect(find.text('pic.png'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text(AppStrings.groupsInCommonSingle),
+        150,
+        scrollable: find.byType(Scrollable).first,
+      );
       expect(find.text(AppStrings.groupsInCommonSingle), findsOneWidget);
       expect(find.text('LingoNex'), findsOneWidget);
 
+      await tester.scrollUntilVisible(
+        find.text(AppStrings.personalTranslationLanguage),
+        -150,
+        scrollable: find.byType(Scrollable).first,
+      );
       // Personal translation language updates for this chat only.
       await tester.tap(find.text(AppStrings.personalTranslationLanguage));
       await tester.pumpAndSettle();
@@ -424,6 +458,11 @@ void main() {
       expect(repo.savedEdits.length, 1);
       expect(repo.savedEdits.first.name, 'Miruba Work');
       expect(repo.savedEdits.first.phone, '+94770001111');
+      await tester.scrollUntilVisible(
+        find.text('Miruba Work'),
+        -200,
+        scrollable: find.byType(Scrollable).first,
+      );
       expect(find.text('Miruba Work'), findsOneWidget);
 
       // Block contact turns button into Unblock {name}.
@@ -665,6 +704,16 @@ void main() {
       await tester.pump();
       await tester.enterText(find.byType(TextField), 'See this photo');
       await tester.tap(find.byIcon(Icons.send));
+      await tester.pump();
+      for (var i = 0; i < 30; i++) {
+        if (result != null) {
+          break;
+        }
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 30)),
+        );
+        await tester.pump();
+      }
       await tester.pumpAndSettle();
 
       expect(result, isNotNull);

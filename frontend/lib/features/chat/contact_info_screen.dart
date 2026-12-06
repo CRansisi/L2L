@@ -127,83 +127,19 @@ class _ContactInfoScreenState extends ConsumerState<ContactInfoScreen> {
   }
 
   Future<void> _editContact(DirectContactInfo info) async {
-    final nameController = TextEditingController(text: info.name);
-    final phoneController = TextEditingController(text: info.phone ?? '');
-    String? validationError;
-
-    final confirmed = await showDialog<bool>(
+    final result = await showDialog<({String name, String phone})>(
       context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: const Text(AppStrings.editContact),
-          content: SizedBox(
-            width: 360,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                TextField(
-                  controller: nameController,
-                  textCapitalization: TextCapitalization.words,
-                  maxLength: 80,
-                  decoration: const InputDecoration(
-                    labelText: AppStrings.name,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: phoneController,
-                  keyboardType: TextInputType.phone,
-                  maxLength: 24,
-                  decoration: const InputDecoration(
-                    labelText: AppStrings.phoneNumber,
-                    hintText: '+94 77 123 4567',
-                  ),
-                ),
-                if (validationError != null) ...[
-                  const SizedBox(height: 6),
-                  Text(
-                    validationError!,
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.error,
-                      fontSize: 12,
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext, false),
-              child: const Text(AppStrings.cancel),
-            ),
-            FilledButton(
-              style: FilledButton.styleFrom(minimumSize: const Size(72, 40)),
-              onPressed: () {
-                if (nameController.text.trim().isEmpty) {
-                  setDialogState(() {
-                    validationError = AppStrings.invalidName;
-                  });
-                  return;
-                }
-                Navigator.pop(dialogContext, true);
-              },
-              child: const Text(AppStrings.save),
-            ),
-          ],
-        ),
+      builder: (_) => _EditContactDialog(
+        initialName: info.name,
+        initialPhone: info.phone ?? '',
       ),
     );
 
-    final nextName = nameController.text.trim();
-    final nextPhone = phoneController.text.trim();
-    nameController.dispose();
-    phoneController.dispose();
-
-    if (!(confirmed ?? false) || nextName.isEmpty || _busy) {
+    if (result == null || result.name.isEmpty || _busy) {
       return;
     }
+    final nextName = result.name;
+    final nextPhone = result.phone;
 
     final repo = ref.read(repositoryProvider);
     if (repo == null) {
@@ -1090,6 +1026,106 @@ class _ContactActionsCard extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _EditContactDialog extends StatefulWidget {
+  const _EditContactDialog({
+    required this.initialName,
+    required this.initialPhone,
+  });
+
+  final String initialName;
+  final String initialPhone;
+
+  @override
+  State<_EditContactDialog> createState() => _EditContactDialogState();
+}
+
+class _EditContactDialogState extends State<_EditContactDialog> {
+  late final TextEditingController _nameController;
+  late final TextEditingController _phoneController;
+  String? _validationError;
+
+  @override
+  void initState() {
+    super.initState();
+    _nameController = TextEditingController(text: widget.initialName);
+    _phoneController = TextEditingController(text: widget.initialPhone);
+  }
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    _phoneController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text(AppStrings.editContact),
+      content: SizedBox(
+        width: 360,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                controller: _nameController,
+                textCapitalization: TextCapitalization.words,
+                maxLength: 80,
+                decoration: const InputDecoration(
+                  labelText: AppStrings.name,
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _phoneController,
+                keyboardType: TextInputType.phone,
+                maxLength: 24,
+                decoration: const InputDecoration(
+                  labelText: AppStrings.phoneNumber,
+                  hintText: '+94 77 123 4567',
+                ),
+              ),
+              if (_validationError != null) ...[
+                const SizedBox(height: 6),
+                Text(
+                  _validationError!,
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.error,
+                    fontSize: 12,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text(AppStrings.cancel),
+        ),
+        FilledButton(
+          style: FilledButton.styleFrom(minimumSize: const Size(72, 40)),
+          onPressed: () {
+            final name = _nameController.text.trim();
+            if (name.isEmpty) {
+              setState(() => _validationError = AppStrings.invalidName);
+              return;
+            }
+            Navigator.pop(
+              context,
+              (name: name, phone: _phoneController.text.trim()),
+            );
+          },
+          child: const Text(AppStrings.save),
+        ),
+      ],
     );
   }
 }
