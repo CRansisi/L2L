@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../core/constants/app_languages.dart';
+import '../core/utils/device_contacts_service.dart';
 import '../core/utils/local_preferences.dart';
 import '../models/app_settings.dart';
 import '../models/chat.dart';
@@ -750,14 +751,20 @@ class L2LRepository {
           !isGroup && otherUserId != null ? overrides[otherUserId] : null;
       final peer = otherUserId != null ? peerProfiles[otherUserId] : null;
 
-      final serverName = (row['name'] as String?) ?? '';
-      final resolvedName = (override != null && override.name.isNotEmpty)
-          ? override.name
-          : serverName;
-
       final resolvedPhone = (override != null && override.phone.isNotEmpty)
           ? override.phone
           : peer?.phone;
+
+      final deviceSavedName = !isGroup
+          ? DeviceContactsService.instance.savedNameForPhone(resolvedPhone)
+          : null;
+
+      final serverName = (row['name'] as String?) ?? '';
+      final resolvedName = (override != null && override.name.isNotEmpty)
+          ? override.name
+          : (deviceSavedName != null && deviceSavedName.isNotEmpty)
+              ? deviceSavedName
+              : serverName;
 
       var resolvedAvatar = (row['avatar_url'] as String?)?.trim();
       if ((resolvedAvatar == null || resolvedAvatar.isEmpty) && !isGroup) {
@@ -839,6 +846,43 @@ class L2LRepository {
       );
     }
     return chats;
+  }
+
+  /// Matches the caller's device phone book against registered L2L users via
+  /// `match_contacts_by_phone`, returning ONLY users present on the device and
+  /// displaying each contact using the name saved on the device owner's phone.
+  Future<List<Contact>> matchDeviceContacts(
+    Map<String, String> phoneToSavedName,
+  ) async {
+    if (phoneToSavedName.isEmpty) {
+      return const [];
+    }
+    final rows = await _client.rpc(
+      'match_contacts_by_phone',
+      params: {'p_phones': phoneToSavedName.keys.toList()},
+    ) as List;
+    final overrides = await _savedContactsMap();
+    final matched = <Contact>[];
+    for (final dynamic r in rows) {
+      final row = r as Map<String, dynamic>;
+      final id = row['id'] as String;
+      final phone = row['phone'] as String?;
+      final suffix = _phoneSuffix(phone);
+      final deviceName = suffix.isNotEmpty ? (phoneToSavedName[suffix] ?? '') : '';
+      final override = overrides[id];
+      final resolvedName = (override != null && override.name.isNotEmpty)
+          ? override.name
+          : deviceName.isNotEmpty
+              ? deviceName
+              : ((row['display_name'] as String?) ?? '');
+      var avatar = (row['avatar_url'] as String?)?.trim();
+      if (avatar != null && avatar.isEmpty) {
+        avatar = null;
+      }
+      matched.add(Contact(id: id, name: resolvedName, photoPath: avatar));
+    }
+    matched.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    return matched;
   }
 
   Future<List<Contact>> searchUsers([String query = '']) async {
