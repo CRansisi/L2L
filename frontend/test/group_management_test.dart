@@ -357,6 +357,7 @@ void main() {
             userId: 'u2',
             name: 'Kavishan',
             role: 'admin',
+            phone: '+94771234567',
             preferredLanguage: 'ta',
           ),
           const GroupMember(
@@ -381,15 +382,16 @@ void main() {
       expect(find.text('L2L Team'), findsOneWidget);
       expect(find.text('Core builders'), findsOneWidget);
       expect(find.text('3 members'), findsOneWidget);
+      expect(find.byIcon(Icons.camera_alt), findsOneWidget);
       expect(find.text('Amaya (${AppStrings.you})'), findsOneWidget);
       expect(find.text('Owner'), findsOneWidget);
       await tester.scrollUntilVisible(
-        find.text('Member'),
+        find.text('Nethmi'),
         150,
         scrollable: find.byType(Scrollable).first,
       );
       expect(find.text('Admin'), findsOneWidget);
-      expect(find.text('Member'), findsOneWidget);
+      expect(find.text('Member'), findsNothing);
 
       await tester.scrollUntilVisible(
         find.widgetWithText(TextField, AppStrings.searchMembers),
@@ -403,11 +405,19 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Kavishan'), findsOneWidget);
+      expect(find.text('+94 771234567'), findsOneWidget);
       expect(find.text('Nethmi'), findsNothing);
 
       await tester.tap(find.text('Kavishan'));
       await tester.pumpAndSettle();
 
+      expect(
+        find.descendant(
+          of: find.byType(BottomSheet),
+          matching: find.text('+94 771234567'),
+        ),
+        findsOneWidget,
+      );
       expect(find.text(AppStrings.messageMember), findsOneWidget);
       expect(find.text(AppStrings.removeAdmin), findsOneWidget);
       expect(find.text(AppStrings.removeMember), findsOneWidget);
@@ -713,9 +723,28 @@ void main() {
 
       expect(find.text('Amaya'), findsOneWidget);
       expect(find.text('Nethmi (${AppStrings.you})'), findsOneWidget);
+      // "Name (You)" appears first above Owner/Admin and other members.
+      expect(
+        tester.getTopLeft(find.text('Nethmi (${AppStrings.you})')).dy,
+        lessThan(tester.getTopLeft(find.text('Amaya')).dy),
+      );
+      // Clicking You does not open any sheet.
+      await tester.tap(find.text('Nethmi (${AppStrings.you})'));
+      await tester.pumpAndSettle();
+      expect(find.text(AppStrings.messageMember), findsNothing);
+      // Group profile picture camera badge is available like personal profile.
+      expect(find.byIcon(Icons.camera_alt), findsOneWidget);
       expect(find.byIcon(Icons.edit_outlined), findsNothing);
       expect(find.text(AppStrings.addMembers), findsNothing);
       expect(find.byType(PopupMenuButton<String>), findsNothing);
+
+      // Ordinary member profile sheet shows Message but not Remove from group.
+      await tester.tap(find.text('Amaya'));
+      await tester.pumpAndSettle();
+      expect(find.text(AppStrings.messageMember), findsOneWidget);
+      expect(find.text(AppStrings.removeMember), findsNothing);
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pumpAndSettle();
       await tester.scrollUntilVisible(
         find.text(AppStrings.exitGroup),
         200,

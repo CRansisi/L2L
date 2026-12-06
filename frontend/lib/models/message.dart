@@ -22,6 +22,7 @@ class Message {
     this.status = DeliveryStatus.sent,
     this.replyToId,
     this.replyPreview,
+    this.replyToSenderName,
     this.createdAt,
     this.isDeleted = false,
     this.clientMessageId,
@@ -53,6 +54,7 @@ class Message {
   final DeliveryStatus status;
   final String? replyToId;
   final String? replyPreview;
+  final String? replyToSenderName;
   final DateTime? createdAt;
   final bool isDeleted;
   final String? clientMessageId;
@@ -152,6 +154,7 @@ class Message {
         status: status ?? this.status,
         replyToId: replyToId,
         replyPreview: replyPreview,
+        replyToSenderName: replyToSenderName,
         createdAt: createdAt,
         isDeleted: isDeleted,
         clientMessageId: clientMessageId,

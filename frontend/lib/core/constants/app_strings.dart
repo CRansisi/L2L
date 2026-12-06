@@ -226,6 +226,8 @@ abstract final class AppStrings {
   static const roleAdmin = 'Admin';
   static const roleMember = 'Member';
   static const you = 'You';
+  static const rotate = 'Rotate';
+  static const cropPhoto = 'Crop photo';
   static const migrationNeeded =
       'This action requires applying the latest Supabase database migration first.';
   static const messageDeleted = 'This message was deleted.';

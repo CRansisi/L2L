@@ -18,6 +18,7 @@ class GroupMember {
     required this.userId,
     required this.name,
     required this.role,
+    this.phone,
     this.avatarUrl,
     this.preferredLanguage,
   });
@@ -25,6 +26,7 @@ class GroupMember {
   final String userId;
   final String name;
   final String role;
+  final String? phone;
   final String? avatarUrl;
   final String? preferredLanguage;
 }
@@ -454,7 +456,7 @@ class L2LRepository {
     final rows = await _client
         .from('conversation_members')
         .select(
-          'user_id, role, profile:profiles(display_name, avatar_url, preferred_language)',
+          'user_id, role, profile:profiles(display_name, phone, avatar_url, preferred_language)',
         )
         .eq('conversation_id', conversationId)
         .isFilter('left_at', null);
@@ -465,6 +467,7 @@ class L2LRepository {
         userId: row['user_id'] as String,
         name: (profile?['display_name'] as String?) ?? '',
         role: row['role'] as String,
+        phone: profile?['phone'] as String?,
         avatarUrl: profile?['avatar_url'] as String?,
         preferredLanguage: profile?['preferred_language'] as String?,
       );
@@ -475,11 +478,13 @@ class L2LRepository {
     required String conversationId,
     required String name,
     String? description,
+    String? avatarUrl,
   }) =>
       _client.rpc('update_group', params: {
         'p_conversation_id': conversationId,
         'p_name': name,
         if (description != null) 'p_description': description,
+        if (avatarUrl != null) 'p_avatar_url': avatarUrl,
       });
 
   Future<void> groupAdd(String conversationId, List<String> userIds) =>
@@ -770,7 +775,12 @@ class L2LRepository {
     if (missing.isNotEmpty) {
       final extra = await _client
           .from('messages')
-          .select('id, original_text')
+          .select(
+            'id, sender_id, original_text, revision, '
+            'sender:profiles(display_name, phone), '
+            'message_translations(target_language, translation_style, '
+            'translation_status, translated_text, message_revision)',
+          )
           .inFilter('id', missing.toList()) as List;
       for (final r in extra) {
         byId[(r as Map<String, dynamic>)['id'] as String] = r;
@@ -798,9 +808,43 @@ class L2LRepository {
       final translated = tr?['translated_text'] as String?;
       final completed = status == 'completed' && (translated?.isNotEmpty ?? false);
       final replyId = row['reply_to_message_id'] as String?;
-      final replyOriginal = replyId == null
-          ? null
-          : (byId[replyId]?['original_text'] as String?);
+      final replyRow = replyId == null ? null : byId[replyId];
+      String? replyPreview;
+      String? replyToSenderName;
+      if (replyRow != null) {
+        final replyMine = replyRow['sender_id'] == userId;
+        final replySenderMap = replyRow['sender'] as Map?;
+        final rawSenderName =
+            ((replySenderMap?['display_name'] as String?) ?? '').trim();
+        final rawSenderPhone =
+            ((replySenderMap?['phone'] as String?) ?? '').trim();
+        replyToSenderName = replyMine
+            ? 'You'
+            : (rawSenderName.isNotEmpty
+                ? rawSenderName
+                : (rawSenderPhone.isNotEmpty ? rawSenderPhone : null));
+
+        final replyOrig = (replyRow['original_text'] as String?) ?? '';
+        final replyRev = (replyRow['revision'] as int?) ?? 1;
+        final replyTranslations = (replyRow['message_translations'] as List?)
+                ?.cast<Map<String, dynamic>>() ??
+            const [];
+        String? replyTranslated;
+        if (!replyMine) {
+          for (final t in replyTranslations) {
+            if (t['target_language'] == lang &&
+                t['translation_style'] == style &&
+                t['message_revision'] == replyRev &&
+                t['translation_status'] == 'completed') {
+              final cand = t['translated_text'] as String?;
+              if (cand != null && cand.isNotEmpty) {
+                replyTranslated = cand;
+              }
+            }
+          }
+        }
+        replyPreview = replyTranslated ?? replyOrig;
+      }
 
       return Message(
         id: row['id'] as String,
@@ -830,7 +874,8 @@ class L2LRepository {
                     const [])
             : DeliveryStatus.sent,
         replyToId: replyId,
-        replyPreview: replyOriginal,
+        replyPreview: replyPreview,
+        replyToSenderName: replyToSenderName,
         createdAt: DateTime.tryParse(row['created_at'] as String? ?? ''),
         isDeleted: deleted,
         clientMessageId: row['client_message_id'] as String?,

@@ -81,10 +81,23 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     NotificationFeedbackService.instance.playConversationTone(
       ref.read(settingsProvider),
     );
+    final replySenderName = reply == null
+        ? null
+        : (reply.isOutgoing
+            ? AppStrings.you
+            : ((reply.senderName?.trim().isNotEmpty ?? false)
+                ? reply.senderName!.trim()
+                : (reply.senderPhone?.trim().isNotEmpty ?? false)
+                    ? reply.senderPhone!.trim()
+                    : null));
+    final replyPreviewText = reply == null
+        ? null
+        : (reply.text.isNotEmpty ? reply.text : reply.originalText);
     ref.read(messagesProvider(widget.chatId).notifier).send(
           text,
           replyToId: reply?.id,
-          replyPreview: reply?.originalText ?? reply?.text,
+          replyPreview: replyPreviewText,
+          replyToSenderName: replySenderName,
         );
   }
 
@@ -307,26 +320,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             ),
           ),
           if (_replyTo != null && _isActiveMember)
-            Container(
-              color: AppColors.secondarySurface,
-              child: ListTile(
-                dense: true,
-                leading: const Icon(Icons.reply, color: AppColors.primary),
-                title: Text(
-                  '${AppStrings.replyingTo} ${_replyTo!.isOutgoing ? '' : (_replyTo!.senderName ?? '')}'
-                      .trim(),
-                ),
-                subtitle: Text(
-                  _replyTo!.originalText ?? _replyTo!.text,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                trailing: IconButton(
-                  tooltip: AppStrings.cancel,
-                  onPressed: () => setState(() => _replyTo = null),
-                  icon: const Icon(Icons.close),
-                ),
-              ),
+            _ReplyComposerBanner(
+              message: _replyTo!,
+              onCancel: () => setState(() => _replyTo = null),
             ),
           if (isGroup && !_isActiveMember)
             SafeArea(
@@ -418,4 +414,89 @@ String _buildGroupHeaderSubtitle({
     return '${names.take(maxListed).join(', ')}, ...';
   }
   return names.join(', ');
+}
+
+class _ReplyComposerBanner extends StatelessWidget {
+  const _ReplyComposerBanner({
+    required this.message,
+    required this.onCancel,
+  });
+
+  final Message message;
+  final VoidCallback onCancel;
+
+  @override
+  Widget build(BuildContext context) {
+    final senderLabel = message.isOutgoing
+        ? AppStrings.you
+        : ((message.senderName?.trim().isNotEmpty ?? false)
+            ? message.senderName!.trim()
+            : (message.senderPhone?.trim().isNotEmpty ?? false)
+                ? message.senderPhone!.trim()
+                : AppStrings.replyingTo);
+    final body =
+        message.text.isNotEmpty ? message.text : (message.originalText ?? '');
+
+    return Container(
+      decoration: const BoxDecoration(
+        color: AppColors.mainSurface,
+        border: Border(top: BorderSide(color: AppColors.border)),
+      ),
+      padding: const EdgeInsets.fromLTRB(12, 8, 6, 6),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: Container(
+              padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+              decoration: BoxDecoration(
+                color: AppColors.secondarySurface,
+                borderRadius: BorderRadius.circular(10),
+                border: const Border(
+                  left: BorderSide(color: AppColors.primary, width: 3.5),
+                ),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    senderLabel,
+                    style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                          color: AppColors.primaryDeep,
+                          fontWeight: FontWeight.w700,
+                          fontSize: 12.5,
+                        ),
+                  ),
+                  if (body.isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxHeight: 110),
+                      child: SingleChildScrollView(
+                        child: Text(
+                          body,
+                          style:
+                              Theme.of(context).textTheme.bodySmall?.copyWith(
+                                    color: AppColors.textPrimary
+                                        .withValues(alpha: 0.88),
+                                    fontSize: 13,
+                                    height: 1.32,
+                                  ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          IconButton(
+            tooltip: AppStrings.cancel,
+            onPressed: onCancel,
+            icon: const Icon(Icons.close, color: AppColors.textSecondary),
+          ),
+        ],
+      ),
+    );
+  }
 }
