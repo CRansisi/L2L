@@ -7,6 +7,7 @@ import 'package:uuid/uuid.dart';
 
 import '../core/utils/local_preferences.dart';
 import '../core/utils/notification_feedback_service.dart';
+import '../core/utils/system_notification_service.dart';
 import '../data/l2l_repository.dart';
 import '../models/chat.dart';
 import '../models/chat_storage_info.dart';
@@ -196,14 +197,28 @@ class ChatsNotifier extends Notifier<List<Chat>> {
       }).toList();
 
       if (_initialLoaded) {
-        final hasNewIncoming = next.any(
-          (chat) => chat.unreadCount > (_lastUnread[chat.id] ?? 0),
-        );
-        if (hasNewIncoming) {
+        final incomingChats = next
+            .where((chat) => chat.unreadCount > (_lastUnread[chat.id] ?? 0))
+            .toList();
+        if (incomingChats.isNotEmpty) {
+          final settings = ref.read(settingsProvider);
           unawaited(
             NotificationFeedbackService.instance
-                .playIncomingMessageAlert(ref.read(settingsProvider)),
+                .playIncomingMessageAlert(settings),
           );
+          for (final chat in incomingChats) {
+            if (SystemNotificationService.instance.activeChatId == chat.id) {
+              continue;
+            }
+            unawaited(
+              SystemNotificationService.instance.showMessageNotification(
+                chatId: chat.id,
+                title: chat.name,
+                body: chat.lastMessage ?? 'New message',
+                settings: settings,
+              ),
+            );
+          }
         }
       }
       _initialLoaded = true;
@@ -502,6 +517,7 @@ class MessagesNotifier extends FamilyNotifier<List<Message>, String> {
           }
         }
         ref.read(chatsProvider.notifier).markChatReadLocally(arg);
+        unawaited(SystemNotificationService.instance.clearChatNotification(arg));
         await repo.markDelivered(arg);
         await repo.markRead(arg, latestSequence);
         unawaited(ref.read(chatsProvider.notifier).refresh());

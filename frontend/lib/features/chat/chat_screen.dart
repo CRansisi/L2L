@@ -14,6 +14,7 @@ import '../../core/theme/app_colors.dart';
 import '../../core/utils/document_service.dart';
 import '../../core/utils/local_preferences.dart';
 import '../../core/utils/notification_feedback_service.dart';
+import '../../core/utils/system_notification_service.dart';
 import '../../data/l2l_repository.dart';
 import '../../models/message.dart';
 import '../../models/voice_snippet.dart';
@@ -67,6 +68,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   @override
   void initState() {
     super.initState();
+    SystemNotificationService.instance.activeChatId = widget.chatId;
+    SystemNotificationService.instance.clearChatNotification(widget.chatId);
     _syncConversationState();
     _loadLocalMessageStates();
     Future.microtask(() {
@@ -92,6 +95,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   @override
   void dispose() {
+    if (SystemNotificationService.instance.activeChatId == widget.chatId) {
+      SystemNotificationService.instance.activeChatId = null;
+    }
     _scrollController.dispose();
     super.dispose();
   }
