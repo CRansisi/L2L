@@ -997,7 +997,7 @@ class _ContactActionsCard extends StatelessWidget {
             ),
           ListTile(
             leading: const Icon(
-              Icons.delete_sweep_outlined,
+              Icons.remove_circle_outline,
               color: AppColors.error,
             ),
             title: const Text(

@@ -52,6 +52,7 @@ class ChatScreen extends ConsumerStatefulWidget {
 
 class _ChatScreenState extends ConsumerState<ChatScreen> {
   final _scrollController = ScrollController();
+  bool _showScrollToBottom = false;
   final _picker = ImagePicker();
   Message? _replyTo;
   bool _isActiveMember = true;
@@ -69,6 +70,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   @override
   void initState() {
     super.initState();
+    _scrollController.addListener(_onScroll);
     SystemNotificationService.instance.activeChatId = widget.chatId;
     SystemNotificationService.instance.clearChatNotification(widget.chatId);
     _syncConversationState();
@@ -99,8 +101,32 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     if (SystemNotificationService.instance.activeChatId == widget.chatId) {
       SystemNotificationService.instance.activeChatId = null;
     }
+    _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
     super.dispose();
+  }
+
+  void _onScroll() {
+    if (!_scrollController.hasClients) return;
+    final show = _scrollController.offset > 160;
+    if (show != _showScrollToBottom) {
+      setState(() => _showScrollToBottom = show);
+    }
+  }
+
+  Future<void> _openSenderInfo(String userId) async {
+    final repo = ref.read(repositoryProvider);
+    if (repo == null) return;
+    try {
+      final directChatId = await repo.createDirect(userId);
+      if (!mounted) return;
+      await context.push(
+        RouteNames.contactInfo.replaceFirst(
+          ':id',
+          Uri.encodeComponent(directChatId),
+        ),
+      );
+    } catch (_) {}
   }
 
   void _scrollToLatest() {
@@ -1462,16 +1488,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                       message: AppStrings.noMessages,
                       icon: Icons.chat_bubble_outline,
                     )
-                  : ListView.builder(
-                      reverse: true,
-                      controller: _scrollController,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 10,
-                      ),
-                      itemCount:
-                          headerCount + messages.length + (isTyping ? 1 : 0),
-                      itemBuilder: (context, index) {
+                  : Stack(
+                      children: [
+                        ListView.builder(
+                          reverse: true,
+                          controller: _scrollController,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 10,
+                          ),
+                          itemCount:
+                              headerCount + messages.length + (isTyping ? 1 : 0),
+                          itemBuilder: (context, index) {
                         var cursor = index;
 
                         if (isTyping) {
@@ -1597,6 +1625,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                                       },
                             onRetrySend: () =>
                                 notifier.retrySend(message.id),
+                            onTapSender: (isGroup &&
+                                    !message.isOutgoing &&
+                                    message.senderId != null)
+                                ? () => _openSenderInfo(message.senderId!)
+                                : null,
                             onOpenPhoto: message.attachmentUrl == null
                                 ? null
                                 : () => _openPhotoGalleryFromMessage(
@@ -1636,6 +1669,20 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                           ],
                         );
                       },
+                    ),
+                        if (_showScrollToBottom)
+                          Positioned(
+                            right: 12,
+                            bottom: 12,
+                            child: FloatingActionButton.small(
+                              heroTag: 'scrollToBottom_${widget.chatId}',
+                              onPressed: _scrollToLatest,
+                              backgroundColor: AppColors.mainSurface,
+                              foregroundColor: AppColors.primary,
+                              child: const Icon(Icons.keyboard_arrow_down),
+                            ),
+                          ),
+                      ],
                     ),
             ),
             Padding(
