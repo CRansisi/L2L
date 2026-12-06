@@ -47,6 +47,8 @@ class _FakeDirectRepo implements L2LRepository {
   final List<String> unblockedTargets = [];
   final Map<String, String?> chatLanguages = {};
   final List<({String fileName, String mimeType, int byteLength})> sentDocs = [];
+  final Map<String, ({String name, String phone})> savedOverrides = {};
+  String createdDirectChatId = 'direct-u2';
   List<ChatLinkItem> links = const [];
 
   @override
@@ -109,6 +111,7 @@ class _FakeDirectRepo implements L2LRepository {
     required String name,
     required String phone,
   }) async {
+    savedOverrides[contactUserId] = (name: name, phone: phone);
     savedEdits.add((contactUserId: contactUserId, name: name, phone: phone));
     contactInfo = DirectContactInfo(
       conversationId: contactInfo.conversationId,
@@ -213,6 +216,15 @@ class _FakeDirectRepo implements L2LRepository {
 
   @override
   Future<void> markRead(String conversationId, int upToSequence) async {}
+
+  @override
+  Future<({String name, String phone})?> getSavedContactOverride(
+    String contactUserId,
+  ) async =>
+      savedOverrides[contactUserId];
+
+  @override
+  Future<String> createDirect(String otherUserId) async => createdDirectChatId;
 
   @override
   Future<void> sendDocumentAttachment({
@@ -1073,4 +1085,206 @@ void main() {
     expect(repo.sentDocs.first.mimeType, 'application/pdf');
     expect(repo.sentDocs.first.byteLength, 4);
   });
+
+  testWidgets(
+    'ChatListTile prefixes group last messages with sender name and media icons',
+    (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light,
+          home: Scaffold(
+            body: Column(
+              children: [
+                ChatListTile(
+                  chat: const Chat(
+                    id: 'g1',
+                    name: 'LingoNex',
+                    isGroup: true,
+                    lastMessageSenderName: 'Nirman-Pugoda',
+                    lastMessage: 'personal profile?',
+                  ),
+                  onTap: () {},
+                ),
+                ChatListTile(
+                  chat: const Chat(
+                    id: 'g2',
+                    name: 'Lanka hotel food delivery',
+                    isGroup: true,
+                    lastMessageSenderName: 'LANKA',
+                    lastMessage: '📷 Photo',
+                    lastMessageAttachmentMimeType: 'image/jpeg',
+                  ),
+                  onTap: () {},
+                ),
+                ChatListTile(
+                  chat: const Chat(
+                    id: 'g3',
+                    name: 'Devs',
+                    isGroup: true,
+                    lastMessageSenderName: 'Nirman-Pugoda',
+                    lastMessage: '📄 app-release.apk',
+                    lastMessageAttachmentMimeType: 'application/vnd.android.package-archive',
+                    lastMessageAttachmentFileName: 'app-release.apk',
+                  ),
+                  onTap: () {},
+                ),
+                ChatListTile(
+                  chat: const Chat(
+                    id: 'd1',
+                    name: 'Sachini',
+                    isGroup: false,
+                    lastMessageSenderName: 'Sachini',
+                    lastMessage: 'Nidida',
+                  ),
+                  onTap: () {},
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Nirman-Pugoda: personal profile?'), findsOneWidget);
+      expect(find.text('LANKA: '), findsOneWidget);
+      expect(find.text('Photo'), findsOneWidget);
+      expect(find.byIcon(Icons.photo_outlined), findsOneWidget);
+      expect(find.text('Nirman-Pugoda: '), findsOneWidget);
+      expect(find.text('app-release.apk'), findsOneWidget);
+      expect(find.byIcon(Icons.insert_drive_file_outlined), findsOneWidget);
+      // Direct chats do not prefix sender name.
+      expect(find.text('Nidida'), findsOneWidget);
+      expect(find.text('Sachini: Nidida'), findsNothing);
+    },
+  );
+
+  test('Message phone-change marker encodes and parses round-trip cleanly', () {
+    final encoded = Message.encodePhoneChangeMarker(
+      actorName: 'Sandagomi UOJ',
+      oldPhone: '+94771112222',
+      newPhone: '+94779998888',
+      actorId: 'u-sandagomi',
+    );
+    final decoded = Message.parsePhoneChangeMarker(encoded);
+    expect(decoded, isNotNull);
+    expect(decoded!.actorName, 'Sandagomi UOJ');
+    expect(decoded.oldPhone, '+94771112222');
+    expect(decoded.newPhone, '+94779998888');
+    expect(decoded.actorId, 'u-sandagomi');
+  });
+
+  testWidgets(
+    'ChatScreen displays tappable phone-number-changed banner and opens Message new number dialog',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final repo = _FakeDirectRepo(
+        currentUserId: 'u1',
+        contactInfo: const DirectContactInfo(
+          conversationId: 'g1',
+          userId: 'u2',
+          name: 'Sandagomi UOJ CS',
+          profileName: 'Sandagomi UOJ CS',
+          phone: '+94779998888',
+          profilePhone: '+94779998888',
+        ),
+      );
+      // Pre-mark user u2 as an already saved contact matching Image 2.
+      repo.savedOverrides['u2'] = (
+        name: 'Sandagomi UOJ CS',
+        phone: '+94779998888',
+      );
+      repo.createdDirectChatId = 'd-new-u2';
+
+      await tester.pumpWidget(
+        _wrapRouter(
+          repo: repo,
+          home: const ChatScreen(chatId: 'g1'),
+          initialMessages: const [
+            Message(
+              id: 'ev-phone-1',
+              text: '',
+              isOutgoing: false,
+              type: MessageType.system,
+              sequence: 1,
+              eventType: 'phone_number_changed',
+              eventActorId: 'u2',
+              eventActorName: 'Sandagomi-Rathnapura UOJ(CS)',
+              eventMetadata: {
+                'actor_name': 'Sandagomi-Rathnapura UOJ(CS)',
+                'old_phone': '+94771112222',
+                'new_phone': '+94779998888',
+              },
+            ),
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text(
+          'Sandagomi-Rathnapura UOJ(CS) changed their phone number to a new number.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Message or add the new number'), findsOneWidget);
+
+      await tester.tap(find.text('Message or add the new number'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Sandagomi UOJ CS is already added'), findsOneWidget);
+      expect(find.text('Got it'), findsOneWidget);
+      expect(find.text('Message new number'), findsOneWidget);
+
+      await tester.tap(find.text('Message new number'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('CHAT:d-new-u2'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'ChatScreen hides phone-number-changed banner when event actor is current user',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final repo = _FakeDirectRepo(
+        currentUserId: 'u1',
+        contactInfo: const DirectContactInfo(
+          conversationId: 'g1',
+          userId: 'u2',
+          name: 'Miruba',
+          profileName: 'Miruba',
+          phone: '+94771234567',
+          profilePhone: '+94771234567',
+        ),
+      );
+
+      await tester.pumpWidget(
+        _wrapRouter(
+          repo: repo,
+          home: const ChatScreen(chatId: 'g1'),
+          initialMessages: const [
+            Message(
+              id: 'ev-self-phone',
+              text: '',
+              isOutgoing: false,
+              type: MessageType.system,
+              sequence: 1,
+              eventType: 'phone_number_changed',
+              eventActorId: 'u1',
+              eventActorName: 'Me',
+              eventMetadata: {
+                'actor_name': 'Me',
+                'old_phone': '+94771111111',
+                'new_phone': '+94772222222',
+              },
+            ),
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('changed your phone number'), findsNothing);
+      expect(find.textContaining('changed their phone number'), findsNothing);
+    },
+  );
 }

@@ -36,6 +36,82 @@ class ChatListTile extends StatelessWidget {
     return '$dd/$mo';
   }
 
+  Widget _buildSubtitlePreview(
+    BuildContext context,
+    Chat chat,
+    String lastMsg,
+    bool hasUnread,
+  ) {
+    final baseStyle = Theme.of(context).textTheme.bodySmall?.copyWith(
+          color: hasUnread ? AppColors.textPrimary : AppColors.textSecondary,
+          fontWeight: hasUnread ? FontWeight.w500 : FontWeight.w400,
+        );
+    final senderName = (chat.lastMessageSenderName ?? '').trim();
+    final senderPrefix =
+        chat.isGroup && senderName.isNotEmpty ? '$senderName: ' : '';
+
+    final mime = (chat.lastMessageAttachmentMimeType ?? '').toLowerCase();
+    final isImage = mime.startsWith('image/') ||
+        lastMsg == '📷 Photo' ||
+        lastMsg.startsWith('📷 ');
+    final isDocument = !isImage &&
+        ((mime.isNotEmpty && !mime.startsWith('audio/')) ||
+            lastMsg.startsWith('📄 '));
+
+    if (!isImage && !isDocument) {
+      return Text(
+        lastMsg.isEmpty ? '' : '$senderPrefix$lastMsg',
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: baseStyle,
+      );
+    }
+
+    final icon = isImage
+        ? Icons.photo_outlined
+        : Icons.insert_drive_file_outlined;
+    final cleanLabel = isImage
+        ? (lastMsg == '📷 Photo' || lastMsg.isEmpty
+            ? 'Photo'
+            : (lastMsg.startsWith('📷 ')
+                ? lastMsg.substring(2).trim()
+                : lastMsg))
+        : (lastMsg.startsWith('📄 ')
+            ? lastMsg.substring(2).trim()
+            : ((chat.lastMessageAttachmentFileName ?? '').trim().isNotEmpty
+                ? chat.lastMessageAttachmentFileName!.trim()
+                : lastMsg));
+
+    return Row(
+      children: [
+        if (senderPrefix.isNotEmpty)
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 140),
+            child: Text(
+              senderPrefix,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: baseStyle,
+            ),
+          ),
+        Icon(
+          icon,
+          size: 15,
+          color: hasUnread ? AppColors.textPrimary : AppColors.textSecondary,
+        ),
+        const SizedBox(width: 4),
+        Expanded(
+          child: Text(
+            cleanLabel,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: baseStyle,
+          ),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final hasUnread = chat.unreadCount > 0;
@@ -77,17 +153,11 @@ class ChatListTile extends StatelessWidget {
               child: Row(
                 children: [
                   Expanded(
-                    child: Text(
+                    child: _buildSubtitlePreview(
+                      context,
+                      chat,
                       lastMsg,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            color: hasUnread
-                                ? AppColors.textPrimary
-                                : AppColors.textSecondary,
-                            fontWeight:
-                                hasUnread ? FontWeight.w500 : FontWeight.w400,
-                          ),
+                      hasUnread,
                     ),
                   ),
                   if (timeLabel.isNotEmpty) ...[

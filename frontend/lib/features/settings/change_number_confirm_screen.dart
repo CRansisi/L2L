@@ -1,12 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../core/constants/app_strings.dart';
+import '../../core/router/route_names.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text_styles.dart';
 import '../../core/utils/phone_countries.dart';
 import '../../models/user_profile.dart';
 import '../../providers/backend_providers.dart';
+import '../../providers/chats_provider.dart';
 import '../../providers/profile_provider.dart';
 import '../../shared/widgets/primary_button.dart';
 import '../../shared/widgets/switch_tile.dart';
@@ -57,7 +60,7 @@ class _ChangeNumberConfirmScreenState
     if (!mounted) {
       return;
     }
-    final existing = ref.read(profileProvider) ?? const UserProfile();
+      final existing = ref.read(profileProvider) ?? const UserProfile();
     ref.read(profileProvider.notifier).updateProfile(
           UserProfile(
             name: existing.name,
@@ -67,20 +70,28 @@ class _ChangeNumberConfirmScreenState
             contactsAccess: existing.contactsAccess,
           ),
         );
+    await ref.read(chatsProvider.notifier).refresh();
+    if (!mounted) {
+      return;
+    }
 
-    final formatted = PhoneCountries.formatDisplay(widget.newPhoneE164);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          AppStrings.phoneNumberUpdated.replaceFirst('{phone}', formatted),
-        ),
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(
+      const SnackBar(
+        content: Text('Phone number changed successfully.'),
+        duration: Duration(seconds: 3),
       ),
     );
 
-    final nav = Navigator.of(context);
-    for (var i = 0; i < 3 && nav.canPop(); i++) {
-      nav.pop();
+    final router = GoRouter.maybeOf(context);
+    if (router != null) {
+      router.go(RouteNames.home);
+      return;
     }
+
+    final nav = Navigator.of(context);
+    nav.popUntil((route) => route.isFirst);
   }
 
   @override
@@ -138,6 +149,8 @@ class _ChangeNumberConfirmScreenState
                       ),
                       child: SwitchTile(
                         title: AppStrings.shareNewNumber,
+                        subtitle:
+                            'Notify your personal chats and groups about your new number.',
                         value: _shareWithContacts,
                         onChanged: _updating
                             ? (_) {}

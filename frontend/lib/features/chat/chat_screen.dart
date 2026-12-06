@@ -14,6 +14,7 @@ import '../../core/theme/app_colors.dart';
 import '../../core/utils/document_service.dart';
 import '../../core/utils/local_preferences.dart';
 import '../../core/utils/notification_feedback_service.dart';
+import '../../core/utils/phone_countries.dart';
 import '../../core/utils/system_notification_service.dart';
 import '../../data/l2l_repository.dart';
 import '../../models/message.dart';
@@ -392,6 +393,166 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         const SnackBar(content: Text('Unable to open this document.')),
       );
     }
+  }
+
+  Future<void> _handlePhoneNumberChangedTap(Message message) async {
+    final actorId = (message.eventActorId ?? '').trim();
+    if (actorId.isEmpty) {
+      return;
+    }
+    final rawMetaName = message.eventMetadata['actor_name'];
+    final fallbackName = (message.eventActorName ?? '').trim().isNotEmpty
+        ? message.eventActorName!.trim()
+        : (rawMetaName is String && rawMetaName.trim().isNotEmpty
+            ? rawMetaName.trim()
+            : '');
+    final newPhone = ((message.eventMetadata['new_phone'] as String?) ?? '')
+        .trim();
+    final formattedNewPhone =
+        newPhone.isNotEmpty ? PhoneCountries.formatDisplay(newPhone) : '';
+
+    final repo = ref.read(repositoryProvider);
+    ({String name, String phone})? override;
+    try {
+      override = await repo?.getSavedContactOverride(actorId);
+    } catch (_) {
+      override = null;
+    }
+    if (!mounted) {
+      return;
+    }
+
+    final contacts = ref.read(contactsProvider);
+    final contact = contacts.where((c) => c.id == actorId).firstOrNull;
+    final chats = ref.read(chatsProvider);
+    final existingDirect = chats
+        .where((c) => !c.isGroup && c.otherUserId == actorId)
+        .firstOrNull;
+
+    final displayName = (override != null && override.name.trim().isNotEmpty)
+        ? override.name.trim()
+        : ((contact != null && contact.name.trim().isNotEmpty)
+            ? contact.name.trim()
+            : (existingDirect?.name.trim().isNotEmpty == true
+                ? existingDirect!.name.trim()
+                : (fallbackName.isNotEmpty
+                    ? fallbackName
+                    : (formattedNewPhone.isNotEmpty
+                        ? formattedNewPhone
+                        : 'Contact'))));
+
+    final isSavedContact =
+        (override != null && override.name.trim().isNotEmpty) ||
+        contact != null;
+    final savedPhoneE164 = override != null && override.phone.trim().isNotEmpty
+        ? PhoneCountries.toE164(override.phone)
+        : '';
+    final newPhoneE164 = newPhone.isNotEmpty ? PhoneCountries.toE164(newPhone) : '';
+    final alreadyAdded = isSavedContact &&
+        (newPhoneE164.isEmpty ||
+            savedPhoneE164 == newPhoneE164 ||
+            (contact != null && override == null));
+
+    final dialogPrompt = alreadyAdded
+        ? '$displayName is already added'
+        : formattedNewPhone.isNotEmpty
+            ? '$displayName changed their phone number to $formattedNewPhone.'
+            : '$displayName changed their phone number to a new number.';
+
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+        contentPadding: const EdgeInsets.fromLTRB(24, 22, 24, 8),
+        actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+        content: Text(
+          dialogPrompt,
+          style: Theme.of(dialogContext).textTheme.bodyMedium?.copyWith(
+                color: AppColors.textSecondary,
+                height: 1.4,
+              ),
+        ),
+        actions: [
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('Got it'),
+              ),
+              if (!alreadyAdded && newPhone.isNotEmpty && repo != null)
+                TextButton(
+                  onPressed: () async {
+                    try {
+                      await repo.saveContactOverride(
+                        contactUserId: actorId,
+                        name: displayName,
+                        phone: newPhone,
+                      );
+                      await ref.read(contactsProvider.notifier).refresh();
+                      await ref.read(chatsProvider.notifier).refresh();
+                    } catch (_) {}
+                    if (dialogContext.mounted) {
+                      Navigator.pop(dialogContext);
+                    }
+                    if (mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            formattedNewPhone.isNotEmpty
+                                ? 'Updated $displayName to $formattedNewPhone.'
+                                : 'Updated contact number.',
+                          ),
+                        ),
+                      );
+                    }
+                  },
+                  child: const Text('Add new number'),
+                ),
+              TextButton(
+                onPressed: () async {
+                  Navigator.pop(dialogContext);
+                  var targetChatId = existingDirect?.id;
+                  if (targetChatId == null && repo != null) {
+                    try {
+                      targetChatId = await repo.createDirect(actorId);
+                      await ref.read(chatsProvider.notifier).refresh();
+                    } catch (_) {}
+                  }
+                  if (!mounted) {
+                    return;
+                  }
+                  if (targetChatId != null && targetChatId != widget.chatId) {
+                    context.push('/chat/${Uri.encodeComponent(targetChatId)}');
+                  } else {
+                    await ref.read(chatsProvider.notifier).refresh();
+                    if (mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            formattedNewPhone.isNotEmpty
+                                ? 'Messaging $displayName ($formattedNewPhone)'
+                                : 'Ready to message $displayName',
+                          ),
+                        ),
+                      );
+                    }
+                  }
+                },
+                child: Text(
+                  'Message new number',
+                  style: TextStyle(
+                    color: AppColors.primaryDeep,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _shareContactAttachment() async {
@@ -1152,7 +1313,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final isGroup = chat?.isGroup ?? _details?.isGroup ?? false;
     final chatName = chat?.name ?? _details?.name ?? '';
     final chatPhoto = chat?.photoPath ?? _details?.avatarUrl;
-    final currentUserId = ref.watch(sessionUserIdProvider).valueOrNull;
+    final currentUserId = ref.watch(sessionUserIdProvider).valueOrNull ??
+        ref.watch(repositoryProvider)?.userId;
     final groupMembers =
         isGroup
             ? (ref.watch(groupMembersProvider(widget.chatId)).valueOrNull ??
@@ -1360,12 +1522,23 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                         final Widget bubble;
 
                         if (message.isSystemEvent) {
-                          bubble = SystemEventBubble(
-                            key: ValueKey('event:${message.id}'),
-                            message: message,
-                            currentUserId: currentUserId,
-                            compactMode: settings.compactMode,
-                          );
+                          if (message.eventType == 'phone_number_changed' &&
+                              message.eventActorId != null &&
+                              message.eventActorId == currentUserId) {
+                            bubble = const SizedBox.shrink();
+                          } else {
+                            bubble = SystemEventBubble(
+                              key: ValueKey('event:${message.id}'),
+                              message: message,
+                              currentUserId: currentUserId,
+                              compactMode: settings.compactMode,
+                              onTap: message.eventType == 'phone_number_changed' &&
+                                      message.eventActorId != null &&
+                                      message.eventActorId != currentUserId
+                                  ? () => _handlePhoneNumberChangedTap(message)
+                                  : null,
+                            );
+                          }
                         } else {
                           final messageKey = _messageKeys.putIfAbsent(
                             message.id,

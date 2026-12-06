@@ -1,3 +1,5 @@
+import '../core/utils/phone_countries.dart';
+
 enum DeliveryStatus { sending, sent, delivered, read, failed }
 
 enum MessageType { text, system }
@@ -77,6 +79,47 @@ class Message {
   final String? eventTargetName;
   final Map<String, dynamic> eventMetadata;
 
+  static const phoneChangeMarkerPrefix = '[L2L_PHONE_CHANGED]|';
+
+  /// Encodes a phone-change fallback marker when DB RPC is unavailable.
+  static String encodePhoneChangeMarker({
+    required String actorName,
+    required String oldPhone,
+    required String newPhone,
+    required String actorId,
+  }) =>
+      '$phoneChangeMarkerPrefix'
+      '${Uri.encodeComponent(actorName)}|'
+      '${Uri.encodeComponent(oldPhone)}|'
+      '${Uri.encodeComponent(newPhone)}|'
+      '${Uri.encodeComponent(actorId)}';
+
+  /// Parses [rawText] into phone-change metadata if it matches the marker format.
+  static ({
+    String actorName,
+    String oldPhone,
+    String newPhone,
+    String actorId,
+  })? parsePhoneChangeMarker(String rawText) {
+    if (!rawText.startsWith(phoneChangeMarkerPrefix)) {
+      return null;
+    }
+    final parts = rawText.substring(phoneChangeMarkerPrefix.length).split('|');
+    if (parts.length < 4) {
+      return null;
+    }
+    try {
+      return (
+        actorName: Uri.decodeComponent(parts[0]),
+        oldPhone: Uri.decodeComponent(parts[1]),
+        newPhone: Uri.decodeComponent(parts[2]),
+        actorId: Uri.decodeComponent(parts[3]),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
   bool get isSystemEvent => type == MessageType.system;
 
   String formatSystemEvent({String? currentUserId}) {
@@ -142,6 +185,18 @@ class Message {
         return '$actor changed the group name';
       case 'group_description_changed':
         return '$actor updated the group description';
+      case 'phone_number_changed':
+        final rawNew = eventMetadata['new_phone'];
+        final newPhone = rawNew is String ? rawNew.trim() : '';
+        if (actorIsMe) {
+          final formatted =
+              newPhone.isNotEmpty ? PhoneCountries.formatDisplay(newPhone) : '';
+          return formatted.isNotEmpty
+              ? 'You changed your phone number to $formatted.'
+              : 'You changed your phone number to a new number.';
+        }
+        return '$actor changed their phone number to a new number.\n'
+            'Message or add the new number';
       default:
         return text;
     }
