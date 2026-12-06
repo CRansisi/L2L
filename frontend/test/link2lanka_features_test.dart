@@ -464,6 +464,10 @@ void main() {
         initialLocation: RouteNames.editProfile,
         routes: [
           GoRoute(
+            path: RouteNames.home,
+            builder: (_, _) => const HomeScreen(),
+          ),
+          GoRoute(
             path: RouteNames.editProfile,
             builder: (_, _) => const EditProfileScreen(),
           ),
@@ -534,11 +538,12 @@ void main() {
       );
       expect(find.text(AppStrings.shareNewNumber), findsOneWidget);
 
-      // Done -> updates profile and returns to Edit Profile with new number.
+      // Done -> updates profile, shows success message, and returns to front page.
       await tester.tap(find.text(AppStrings.done));
       await tester.pumpAndSettle();
       expect(container.read(profileProvider)?.phone, '+94779876543');
-      expect(find.text('+94 779876543'), findsOneWidget);
+      expect(find.byType(HomeScreen), findsOneWidget);
+      expect(find.text('Phone number changed successfully.'), findsOneWidget);
     });
   });
 

@@ -274,11 +274,23 @@ class L2LRepository {
       throw Exception('Not signed in');
     }
     final row = await _myProfile(refresh: true);
-    final privacy = {
-      ...((row['privacy_settings'] as Map?)?.cast<String, dynamic>() ??
-          const <String, dynamic>{}),
-      'share_new_number': shareWithContacts,
-    };
+    final oldPhone = ((row['phone'] as String?) ?? '').trim();
+    final displayName = ((row['display_name'] as String?) ?? '').trim();
+    final privacy = Map<String, dynamic>.from(
+      (row['privacy_settings'] as Map?)?.cast<String, dynamic>() ??
+          const <String, dynamic>{},
+    );
+    privacy['share_new_number'] = shareWithContacts;
+    if (shareWithContacts) {
+      privacy['phone_change_notice'] = <String, dynamic>{
+        'old_phone': oldPhone,
+        'new_phone': newPhoneE164,
+        'changed_at': DateTime.now().toUtc().toIso8601String(),
+        'actor_name': displayName,
+      };
+    } else {
+      privacy.remove('phone_change_notice');
+    }
     await _client.from('profiles').update({
       'phone': newPhoneE164,
       'privacy_settings': privacy,
@@ -291,6 +303,23 @@ class L2LRepository {
       // Metadata sync is best-effort; profiles.phone is authoritative.
     }
     _myProfileRow = null;
+
+    if (!shareWithContacts) {
+      return;
+    }
+
+    try {
+      await _client.rpc(
+        'notify_phone_number_changed',
+        params: {
+          'p_old_phone': oldPhone,
+          'p_new_phone': newPhoneE164,
+        },
+      );
+    } catch (_) {
+      // Fallback relies on profiles.privacy_settings.phone_change_notice so
+      // phone changes never appear as unread/new messages on the home screen.
+    }
   }
 
   Future<void> saveSettings(AppSettings settings) async {
@@ -361,6 +390,9 @@ class L2LRepository {
     for (final dynamic r in rows) {
       final row = r as Map<String, dynamic>;
       final original = (row['original_text'] as String?) ?? '';
+      if (original.startsWith(Message.phoneChangeMarkerPrefix)) {
+        continue;
+      }
       final msgCreatedAt = DateTime.tryParse(row['created_at'] as String? ?? '');
       final translations = (row['message_translations'] as List?)
               ?.cast<Map<String, dynamic>>() ??
@@ -783,30 +815,98 @@ class L2LRepository {
       var lastMsg = row['last_message_text'] as String?;
       var lastMsgAt =
           DateTime.tryParse(row['last_message_at'] as String? ?? '');
+      var lastSenderId = row['last_message_sender_id'] as String?;
+      var lastSenderName =
+          (row['last_message_sender_name'] as String?)?.trim();
+      var lastAttMime =
+          (row['last_message_attachment_mime'] as String?)?.trim().toLowerCase();
+      var lastAttName = (row['last_message_attachment_name'] as String?)?.trim();
+      final isMarkerPreview =
+          lastMsg != null && lastMsg.startsWith(Message.phoneChangeMarkerPrefix);
+      if (isMarkerPreview) {
+        lastMsg = null;
+        lastMsgAt = null;
+        lastSenderId = null;
+        lastSenderName = null;
+        lastAttMime = null;
+        lastAttName = null;
+      }
+
+      if (lastSenderName != null && lastSenderName.isEmpty) {
+        lastSenderName = null;
+      }
+      if (lastSenderId != null) {
+        if (lastSenderId == userId) {
+          lastSenderName = 'You';
+        } else {
+          final senderOverride = overrides[lastSenderId];
+          if (senderOverride != null && senderOverride.name.trim().isNotEmpty) {
+            lastSenderName = senderOverride.name.trim();
+          }
+        }
+      }
 
       // Track the actual latest non-deleted message and resolve its translation
-      // in this chat's effective language (including per-chat language overrides).
+      // and sender name (for groups + per-chat language overrides + attachments).
       final effectiveLang = chatLangs[convId] ?? globalLang;
-      if (effectiveLang != globalLang || (lastMsg == null || lastMsg.isEmpty)) {
+      final needsLatestLookup = isMarkerPreview ||
+          effectiveLang != globalLang ||
+          (lastMsg == null || lastMsg.isEmpty) ||
+          (isGroup && lastSenderName == null);
+      if (needsLatestLookup) {
         try {
           final latestRows = await _client
               .from('messages')
               .select(
                 'sender_id, original_text, created_at, deleted_at, revision, '
+                'sender:profiles(display_name, phone), '
+                'message_attachments(mime_type, file_name), '
                 'message_translations(target_language, translation_style, message_revision, translated_text, translation_status)',
               )
               .eq('conversation_id', convId)
               .isFilter('deleted_at', null)
+              .not(
+                'original_text',
+                'like',
+                '${Message.phoneChangeMarkerPrefix}%',
+              )
               .order('conversation_sequence', ascending: false)
               .limit(1) as List;
           if (latestRows.isNotEmpty) {
             final msgRow = latestRows.first as Map<String, dynamic>;
-            final mine = msgRow['sender_id'] == userId;
+            final senderId = msgRow['sender_id'] as String?;
+            final mine = senderId == userId;
             final original = (msgRow['original_text'] as String?) ?? '';
             final rev = (msgRow['revision'] as num?)?.toInt() ?? 1;
             lastMsgAt =
                 DateTime.tryParse(msgRow['created_at'] as String? ?? '') ??
                     lastMsgAt;
+
+            lastSenderId = senderId;
+            if (mine) {
+              lastSenderName = 'You';
+            } else if (senderId != null) {
+              final ov = overrides[senderId];
+              final senderMap = msgRow['sender'] as Map?;
+              final profName =
+                  ((senderMap?['display_name'] as String?) ?? '').trim();
+              final profPhone = ((senderMap?['phone'] as String?) ?? '').trim();
+              final resolvedSender = (ov != null && ov.name.trim().isNotEmpty)
+                  ? ov.name.trim()
+                  : (profName.isNotEmpty ? profName : profPhone);
+              lastSenderName =
+                  resolvedSender.isNotEmpty ? resolvedSender : lastSenderName;
+            }
+
+            final attList = (msgRow['message_attachments'] as List?)
+                    ?.cast<Map<String, dynamic>>() ??
+                const [];
+            if (attList.isNotEmpty) {
+              final att = attList.first;
+              lastAttMime = (att['mime_type'] as String?)?.trim().toLowerCase();
+              lastAttName = (att['file_name'] as String?)?.trim();
+            }
+
             if (mine) {
               lastMsg = original;
             } else {
@@ -830,6 +930,19 @@ class L2LRepository {
         } catch (_) {}
       }
 
+      if (lastMsg != null && Message.parsePhoneChangeMarker(lastMsg) != null) {
+        lastMsg = null;
+        lastMsgAt = null;
+        lastSenderName = null;
+        lastAttMime = null;
+        lastAttName = null;
+      }
+
+      var unread = (row['unread_count'] as num?)?.toInt() ?? 0;
+      if (isMarkerPreview && unread > 0) {
+        unread = (unread - 1).clamp(0, 1 << 20);
+      }
+
       chats.add(
         Chat(
           id: convId,
@@ -839,7 +952,11 @@ class L2LRepository {
           lastMessageAt: lastMsgAt,
           otherUserId: otherUserId,
           otherUserPhone: resolvedPhone,
-          unreadCount: (row['unread_count'] as num?)?.toInt() ?? 0,
+          lastMessageSenderId: isGroup ? lastSenderId : null,
+          lastMessageSenderName: isGroup ? lastSenderName : null,
+          lastMessageAttachmentMimeType: lastAttMime,
+          lastMessageAttachmentFileName: lastAttName,
+          unreadCount: unread,
           isFavourite: row['is_favourite'] as bool? ?? false,
           isGroup: isGroup,
         ),
@@ -1303,6 +1420,14 @@ class L2LRepository {
     );
   }
 
+  /// Returns any locally/server saved contact override `(name, phone)` for [contactUserId].
+  Future<({String name, String phone})?> getSavedContactOverride(
+    String contactUserId,
+  ) async {
+    final map = await _savedContactsMap();
+    return map[contactUserId];
+  }
+
   Future<void> saveContactOverride({
     required String contactUserId,
     required String name,
@@ -1449,7 +1574,13 @@ class L2LRepository {
         'groups_in_common',
         params: {'p_other_user_id': otherUserId},
       ) as List;
-      return rows.map((dynamic r) {
+      return rows
+          .where((dynamic r) {
+            final row = r as Map<String, dynamic>;
+            return !(row['event_type'] == 'phone_number_changed' &&
+                row['actor_id'] == userId);
+          })
+          .map((dynamic r) {
         final row = r as Map<String, dynamic>;
         return CommonGroup(
           id: row['id'] as String,
@@ -1668,7 +1799,13 @@ class L2LRepository {
           .order('created_at', ascending: false)
           .limit(limit) as List;
 
-      return rows.map((dynamic r) {
+      return rows
+          .where((dynamic r) {
+            final row = r as Map<String, dynamic>;
+            return !(row['event_type'] == 'phone_number_changed' &&
+                row['actor_id'] == userId);
+          })
+          .map((dynamic r) {
         final row = r as Map<String, dynamic>;
         final rawMeta = row['metadata'];
         final metadata = rawMeta is Map
@@ -1865,6 +2002,54 @@ class L2LRepository {
       final deliveredAt =
           _extractReceiptTime(effectiveReceipts, 'delivered_at') ?? readAt;
 
+      final phoneMarker =
+          deleted ? null : Message.parsePhoneChangeMarker(original);
+      if (phoneMarker != null) {
+        final actorId = phoneMarker.actorId.isNotEmpty
+            ? phoneMarker.actorId
+            : (row['sender_id'] as String?);
+        // Never show a user's own phone-change notice back to themselves.
+        if (actorId != null && actorId == userId) {
+          continue;
+        }
+        final senderName = (row['sender'] as Map?)?['display_name'] as String?;
+        final sysMsg = Message(
+          id: row['id'] as String,
+          text: '',
+          isOutgoing: false,
+          type: MessageType.system,
+          sequence: (row['conversation_sequence'] as num).toInt(),
+          createdAt: DateTime.tryParse(row['created_at'] as String? ?? ''),
+          eventType: 'phone_number_changed',
+          eventActorId: actorId,
+          eventActorName: senderName ?? phoneMarker.actorName,
+          eventTargetUserId: actorId,
+          eventTargetName: senderName ?? phoneMarker.actorName,
+          eventMetadata: {
+            'old_phone': phoneMarker.oldPhone,
+            'new_phone': phoneMarker.newPhone,
+            'actor_name': phoneMarker.actorName,
+          },
+        );
+        result.add(
+          Message(
+            id: sysMsg.id,
+            text: sysMsg.formatSystemEvent(currentUserId: userId),
+            isOutgoing: false,
+            type: MessageType.system,
+            sequence: sysMsg.sequence,
+            createdAt: sysMsg.createdAt,
+            eventType: sysMsg.eventType,
+            eventActorId: sysMsg.eventActorId,
+            eventActorName: sysMsg.eventActorName,
+            eventTargetUserId: sysMsg.eventTargetUserId,
+            eventTargetName: sysMsg.eventTargetName,
+            eventMetadata: sysMsg.eventMetadata,
+          ),
+        );
+        continue;
+      }
+
       result.add(
         Message(
           id: row['id'] as String,
@@ -1920,15 +2105,153 @@ class L2LRepository {
       limit: limit,
     );
 
-    if (events.isEmpty) {
+    final extraPhoneEvents = beforeSequence == null
+        ? await _peerPhoneChangeEvents(
+            conversationId,
+            orderedMessages,
+            {
+              for (final m in [...orderedMessages, ...events])
+                if (m.eventType == 'phone_number_changed' &&
+                    m.eventActorId != null)
+                  m.eventActorId!,
+            },
+          )
+        : const <Message>[];
+
+    if (events.isEmpty && extraPhoneEvents.isEmpty) {
       return orderedMessages;
     }
 
-    final combined = <Message>[...orderedMessages, ...events];
+    final combined = <Message>[
+      ...orderedMessages,
+      ...events,
+      ...extraPhoneEvents,
+    ];
     combined.sort(compareTimelineItems);
 
     return combined;
 
+  }
+
+  /// Synthesizes in-chat `phone_number_changed` banners for peer members from
+  /// `profiles.privacy_settings['phone_change_notice']` so other users see the
+  /// notice inside both personal chats and groups without home-list noise.
+  Future<List<Message>> _peerPhoneChangeEvents(
+    String conversationId,
+    List<Message> orderedMessages,
+    Set<String> alreadyNotifiedActorIds,
+  ) async {
+    final uid = userId;
+    if (uid == null) {
+      return const [];
+    }
+    try {
+      final rows = await _client
+          .from('conversation_members')
+          .select(
+            'user_id, joined_at, '
+            'profile:profiles(display_name, phone, privacy_settings)',
+          )
+          .eq('conversation_id', conversationId) as List;
+
+      DateTime? myJoinedAt;
+      for (final dynamic r in rows) {
+        final row = r as Map<String, dynamic>;
+        if (row['user_id'] == uid) {
+          myJoinedAt = DateTime.tryParse(row['joined_at'] as String? ?? '');
+          break;
+        }
+      }
+
+      final overrides = await _savedContactsMap();
+      final synthesized = <Message>[];
+      for (final dynamic r in rows) {
+        final row = r as Map<String, dynamic>;
+        final peerId = row['user_id'] as String?;
+        if (peerId == null ||
+            peerId == uid ||
+            alreadyNotifiedActorIds.contains(peerId)) {
+          continue;
+        }
+        final profile = (row['profile'] as Map?)?.cast<String, dynamic>();
+        final privacy =
+            (profile?['privacy_settings'] as Map?)?.cast<String, dynamic>();
+        final notice =
+            (privacy?['phone_change_notice'] as Map?)?.cast<String, dynamic>();
+        if (notice == null) {
+          continue;
+        }
+        final newPhone = ((notice['new_phone'] as String?) ?? '').trim();
+        if (newPhone.isEmpty) {
+          continue;
+        }
+        final changedAt =
+            DateTime.tryParse((notice['changed_at'] as String?) ?? '');
+        if (myJoinedAt != null &&
+            changedAt != null &&
+            changedAt.isBefore(myJoinedAt)) {
+          continue;
+        }
+
+        final ovName = overrides[peerId]?.name.trim();
+        final profName = ((profile?['display_name'] as String?) ?? '').trim();
+        final metaName = ((notice['actor_name'] as String?) ?? '').trim();
+        final resolvedName = (ovName != null && ovName.isNotEmpty)
+            ? ovName
+            : (profName.isNotEmpty
+                ? profName
+                : (metaName.isNotEmpty ? metaName : 'Contact'));
+
+        var seq = 0;
+        for (final m in orderedMessages) {
+          if (changedAt == null ||
+              m.createdAt == null ||
+              !m.createdAt!.isAfter(changedAt)) {
+            if (m.sequence > seq) {
+              seq = m.sequence;
+            }
+          }
+        }
+
+        final msg = Message(
+          id: 'phone_change_${peerId}_${changedAt?.millisecondsSinceEpoch ?? 0}',
+          text: '',
+          isOutgoing: false,
+          type: MessageType.system,
+          sequence: seq,
+          createdAt: changedAt,
+          eventType: 'phone_number_changed',
+          eventActorId: peerId,
+          eventActorName: resolvedName,
+          eventTargetUserId: peerId,
+          eventTargetName: resolvedName,
+          eventMetadata: {
+            'old_phone': (notice['old_phone'] as String?) ?? '',
+            'new_phone': newPhone,
+            'actor_name': resolvedName,
+          },
+        );
+        synthesized.add(
+          Message(
+            id: msg.id,
+            text: msg.formatSystemEvent(currentUserId: uid),
+            isOutgoing: false,
+            type: MessageType.system,
+            sequence: msg.sequence,
+            createdAt: msg.createdAt,
+            eventType: msg.eventType,
+            eventActorId: msg.eventActorId,
+            eventActorName: msg.eventActorName,
+            eventTargetUserId: msg.eventTargetUserId,
+            eventTargetName: msg.eventTargetName,
+            eventMetadata: msg.eventMetadata,
+          ),
+        );
+      }
+      return synthesized;
+    } catch (_) {
+      return const [];
+    }
   }
 
   DateTime? _extractReceiptTime(
