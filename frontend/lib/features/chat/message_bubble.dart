@@ -293,21 +293,27 @@ class _MessageBubbleState extends State<MessageBubble> {
                         if (showSenderRow)
                           Padding(
                             padding: const EdgeInsets.only(bottom: 4),
-                            child: Align(
-                              alignment: Alignment.centerLeft,
-                              widthFactor: 1.0,
-                              child: Wrap(
-                                spacing: 8,
-                                crossAxisAlignment: WrapCrossAlignment.center,
-                                children: [
-                                  if (message.senderName?.isNotEmpty ?? false)
-                                    Text(
-                                      message.senderName!,
-                                      style: Theme.of(context)
-                                          .textTheme
-                                          .labelLarge
-                                          ?.copyWith(
-                                            color: senderPalette.fg,
+                            child: MouseRegion(
+                              cursor: widget.onTapSender != null
+                                  ? SystemMouseCursors.click
+                                  : MouseCursor.defer,
+                              child: GestureDetector(
+                                onTap: widget.onTapSender,
+                                child: Align(
+                                alignment: Alignment.centerLeft,
+                                widthFactor: 1.0,
+                                child: Wrap(
+                                  spacing: 8,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: [
+                                    if (message.senderName?.isNotEmpty ?? false)
+                                      Text(
+                                        message.senderName!,
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .labelLarge
+                                            ?.copyWith(
+                                              color: senderPalette.fg,
                                             fontSize: 13.5,
                                             fontWeight: FontWeight.w700,
                                             letterSpacing: 0.15,
@@ -324,10 +330,12 @@ class _MessageBubbleState extends State<MessageBubble> {
                                             fontSize: 11.5,
                                           ),
                                     ),
-                                ],
+                                  ],
+                                ),
                               ),
                             ),
                           ),
+                        ),
                         
                         if (hasReply)
                           GestureDetector(
@@ -547,12 +555,20 @@ class _MessageBubbleState extends State<MessageBubble> {
                               ),
                             ],
                           ),
-                          child: AppAvatar(
-                            name: message.senderName ?? '',
-                            photoPath: message.senderPhotoPath,
-                            radius: 15.5,
-                            backgroundColor: senderPalette.bg,
-                            foregroundColor: senderPalette.fg,
+                          child: MouseRegion(
+                            cursor: widget.onTapSender != null
+                                ? SystemMouseCursors.click
+                                : MouseCursor.defer,
+                            child: GestureDetector(
+                              onTap: widget.onTapSender,
+                              child: AppAvatar(
+                                name: message.senderName ?? '',
+                                photoPath: message.senderPhotoPath,
+                                radius: 15.5,
+                                    backgroundColor: senderPalette.bg,
+                                foregroundColor: senderPalette.fg,
+                              ),
+                            ),
                           ),
                         )
                       : const SizedBox.shrink(),

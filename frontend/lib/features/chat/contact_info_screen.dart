@@ -27,9 +27,14 @@ import 'photo_viewer_screen.dart';
 /// - Groups in common list
 /// - Clear chat history & Block / Unblock contact
 class ContactInfoScreen extends ConsumerStatefulWidget {
-  const ContactInfoScreen({required this.chatId, super.key});
+  const ContactInfoScreen({
+    required this.chatId,
+    this.showMessageButton = false,
+    super.key,
+  });
 
   final String chatId;
+  final bool showMessageButton;
 
   @override
   ConsumerState<ContactInfoScreen> createState() => _ContactInfoScreenState();
@@ -559,6 +564,24 @@ class _ContactInfoScreenState extends ConsumerState<ContactInfoScreen> {
                                 ? () => _previewImage(displayAvatar, displayName)
                                 : null,
                           ),
+                          if (widget.showMessageButton) ...[
+                            const SizedBox(height: 12),
+                            Center(
+                              child: MouseRegion(
+                                cursor: SystemMouseCursors.click,
+                                child: FilledButton.icon(
+                                  onPressed: () => context.push(
+                                    RouteNames.chat.replaceFirst(
+                                      ':id',
+                                      Uri.encodeComponent(widget.chatId),
+                                    ),
+                                  ),
+                                  icon: const Icon(Icons.chat_outlined, size: 18),
+                                  label: const Text('Message'),
+                                ),
+                              ),
+                            ),
+                          ],
                           const SizedBox(height: 16),
                           _PersonalLanguageCard(
                             selectedLabel: effectiveLanguageLabel,
