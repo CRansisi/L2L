@@ -8,6 +8,7 @@ import 'package:bhasha_bridge/features/chat/chat_app_bar.dart';
 import 'package:bhasha_bridge/features/chat/chat_media_screen.dart';
 import 'package:bhasha_bridge/features/chat/chat_screen.dart';
 import 'package:bhasha_bridge/features/chat/contact_info_screen.dart';
+import 'package:bhasha_bridge/features/chat/message_bubble.dart';
 import 'package:bhasha_bridge/features/chat/message_composer.dart';
 import 'package:bhasha_bridge/features/chat/photo_send_preview_screen.dart';
 import 'package:bhasha_bridge/features/chat/photo_viewer_screen.dart';
@@ -45,6 +46,7 @@ class _FakeDirectRepo implements L2LRepository {
   final List<String> blockedTargets = [];
   final List<String> unblockedTargets = [];
   final Map<String, String?> chatLanguages = {};
+  final List<({String fileName, String mimeType, int byteLength})> sentDocs = [];
   List<ChatLinkItem> links = const [];
 
   @override
@@ -196,6 +198,38 @@ class _FakeDirectRepo implements L2LRepository {
 
   @override
   Future<void> kickTranslations() async {}
+
+  @override
+  Future<List<Message>> fetchMessages(
+    String conversationId, {
+    int limit = 60,
+    int? beforeSequence,
+    String? otherAvatarPath,
+  }) async =>
+      const [];
+
+  @override
+  Future<void> markDelivered(String conversationId) async {}
+
+  @override
+  Future<void> markRead(String conversationId, int upToSequence) async {}
+
+  @override
+  Future<void> sendDocumentAttachment({
+    required String conversationId,
+    required String clientMessageId,
+    required Uint8List bytes,
+    required String fileName,
+    required String mimeType,
+    String caption = '',
+    String? replyToId,
+  }) async {
+    sentDocs.add((
+      fileName: fileName,
+      mimeType: mimeType,
+      byteLength: bytes.length,
+    ));
+  }
 
   @override
   Future<List<Chat>> listConversations() async => [
@@ -927,4 +961,116 @@ void main() {
       expect(find.text('2'), findsOneWidget);
     },
   );
+
+  testWidgets(
+    'MessageComposer attachment sheet shows Document button and invokes onPickDocument',
+    (tester) async {
+      var documentTapped = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light,
+          home: Scaffold(
+            body: MessageComposer(
+              onSend: (_) {},
+              onPickPhoto: () {},
+              onOpenCamera: () {},
+              onPickDocument: () => documentTapped = true,
+              onShareContact: () {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('Attachments'));
+      await tester.pumpAndSettle();
+
+      expect(find.text(AppStrings.photosTab), findsOneWidget);
+      expect(find.text(AppStrings.camera), findsOneWidget);
+      expect(find.text('Document'), findsOneWidget);
+      expect(find.text('Share contact'), findsOneWidget);
+
+      await tester.tap(find.text('Document'));
+      await tester.pumpAndSettle();
+      expect(documentTapped, isTrue);
+    },
+  );
+
+  testWidgets(
+    'Document attachment bubble renders file badge cleanly and triggers open handler on tap',
+    (tester) async {
+      var opened = false;
+      final docMessage = Message(
+        id: 'doc-1',
+        text: '📄 contract.pdf',
+        originalText: '📄 contract.pdf',
+        isOutgoing: true,
+        sequence: 10,
+        status: DeliveryStatus.sent,
+        createdAt: DateTime(2026, 12, 6, 10, 15),
+        attachmentUrl: 'https://example.com/contract.pdf',
+        attachmentMimeType: 'application/pdf',
+        attachmentFileName: 'contract.pdf',
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light,
+          home: Scaffold(
+            body: MessageBubble(
+              message: docMessage,
+              isGroup: false,
+              showOriginalByDefault: false,
+              onOpenDocument: () => opened = true,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('contract.pdf'), findsOneWidget);
+      expect(find.text('PDF • Tap to open'), findsOneWidget);
+      expect(find.text('📄 contract.pdf'), findsNothing);
+
+      await tester.tap(find.text('contract.pdf'));
+      await tester.pumpAndSettle();
+      expect(opened, isTrue);
+    },
+  );
+
+  test('MessagesNotifier.sendDocument uploads document bytes via repository', () async {
+    SharedPreferences.setMockInitialValues({});
+    final repo = _FakeDirectRepo(
+      currentUserId: 'u1',
+      contactInfo: const DirectContactInfo(
+        conversationId: 'd1',
+        userId: 'u2',
+        name: 'Miruba',
+        profileName: 'Miruba',
+        phone: '+94771234567',
+        profilePhone: '+94771234567',
+      ),
+    );
+    final container = ProviderContainer(
+      overrides: [repositoryProvider.overrideWithValue(repo)],
+    );
+    addTearDown(container.dispose);
+
+    final sub = container.listen(messagesProvider('d1'), (_, _) {});
+    addTearDown(sub.close);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+
+    await container
+        .read(messagesProvider('d1').notifier)
+        .sendDocument(
+          bytes: Uint8List.fromList([1, 2, 3, 4]),
+          fileName: 'syllabus.pdf',
+          mimeType: 'application/pdf',
+        );
+
+    expect(repo.sentDocs, hasLength(1));
+    expect(repo.sentDocs.first.fileName, 'syllabus.pdf');
+    expect(repo.sentDocs.first.mimeType, 'application/pdf');
+    expect(repo.sentDocs.first.byteLength, 4);
+  });
 }
