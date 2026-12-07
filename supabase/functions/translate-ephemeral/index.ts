@@ -72,7 +72,7 @@ Deno.serve(handle(async (req) => {
   });
 
   const check = validateTranslation(text, out.translated_text, targetLanguage);
-  if (!check.valid) {
+  if (!check.ok) {
     return json({
       translated_text: text,
       detected_language: detection.language,
