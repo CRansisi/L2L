@@ -149,6 +149,7 @@ class GroupInvitePreview {
     this.description,
     this.avatarUrl,
     this.expiresAt,
+    this.memberPreviews = const [],
   });
 
   final String conversationId;
@@ -158,6 +159,7 @@ class GroupInvitePreview {
   final String? description;
   final String? avatarUrl;
   final DateTime? expiresAt;
+  final List<({String userId, String name, String? avatarUrl})> memberPreviews;
 }
 
 /// All Supabase access lives here so screens and providers stay backend-agnostic.
@@ -1640,6 +1642,15 @@ final avatarOverrides = initial[4];
     if (conversationId is! String || conversationId.trim().isEmpty) {
       throw const FormatException('Missing group conversation id');
     }
+    final rawPreviews = (row['member_previews'] as List?) ?? const [];
+    final memberPreviews = rawPreviews
+        .whereType<Map>()
+        .map((m) => (
+              userId: (m['user_id'] as String?) ?? '',
+              name: (m['display_name'] as String?) ?? 'Member',
+              avatarUrl: m['avatar_url'] as String?,
+            ))
+        .toList(growable: false);
     return GroupInvitePreview(
       conversationId: conversationId,
       name: (row['name'] as String?) ?? '',
@@ -1650,6 +1661,7 @@ final avatarOverrides = initial[4];
       expiresAt: row['expires_at'] == null
           ? null
           : DateTime.tryParse(row['expires_at'] as String),
+      memberPreviews: memberPreviews,
     );
   }
 

@@ -275,6 +275,59 @@ class _JoinGroupScreenState extends ConsumerState<JoinGroupScreen> {
                                       color: colorScheme.onSurfaceVariant,
                                     ),
                               ),
+                              if (preview.memberPreviews.isNotEmpty) ...[
+                                const SizedBox(height: 12),
+                                Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    for (var i = 0;
+                                        i < preview.memberPreviews.length;
+                                        i++)
+                                      Transform.translate(
+                                        offset: Offset(-8.0 * i, 0),
+                                        child: Container(
+                                          decoration: BoxDecoration(
+                                            shape: BoxShape.circle,
+                                            border: Border.all(
+                                              color: Theme.of(context)
+                                                  .colorScheme
+                                                  .surface,
+                                              width: 2,
+                                            ),
+                                          ),
+                                          child: AppAvatar(
+                                            name: preview.memberPreviews[i].name,
+                                            photoPath: preview
+                                                .memberPreviews[i].avatarUrl,
+                                            radius: 16,
+                                          ),
+                                        ),
+                                      ),
+                                    if (preview.memberCount >
+                                        preview.memberPreviews.length)
+                                      Transform.translate(
+                                        offset: Offset(
+                                          -8.0 * preview.memberPreviews.length,
+                                          0,
+                                        ),
+                                        child: CircleAvatar(
+                                          radius: 16,
+                                          backgroundColor: colorScheme
+                                              .surfaceContainerHighest,
+                                          child: Text(
+                                            '+${preview.memberCount - preview.memberPreviews.length}',
+                                            style: Theme.of(context)
+                                                .textTheme
+                                                .labelSmall
+                                                ?.copyWith(
+                                                  fontWeight: FontWeight.w600,
+                                                ),
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ],
                               if (preview.description != null &&
                                   preview.description!.trim().isNotEmpty) ...[
                                 const SizedBox(height: 12),
