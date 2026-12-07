@@ -124,11 +124,32 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     if (userId == null || !mounted) return;
     final chats = ref.read(chatsProvider);
     final existingDirect = chats.where(
-      (c) => !c.isGroup && message.senderName != null && c.name == message.senderName,
+      (c) =>
+          !c.isGroup &&
+          (c.otherUserId == userId ||
+              (message.senderName != null && c.name == message.senderName)),
     );
+    final groupMembers =
+        ref.read(groupMembersProvider(widget.chatId)).valueOrNull ??
+            const <GroupMember>[];
+    final memberMatch =
+        groupMembers.where((m) => m.userId == userId).firstOrNull;
+    final photoPath = (message.senderPhotoPath ?? '').trim().isNotEmpty
+        ? message.senderPhotoPath!.trim()
+        : ((memberMatch?.avatarUrl ?? '').trim().isNotEmpty
+            ? memberMatch!.avatarUrl!.trim()
+            : existingDirect
+                .map((c) => (c.photoPath ?? '').trim())
+                .where((p) => p.isNotEmpty)
+                .firstOrNull);
     final name = (message.senderName?.trim().isNotEmpty ?? false)
         ? message.senderName!.trim()
         : (message.senderPhone ?? 'Member');
+    final rawPhone = (message.senderPhone ?? '').trim().isNotEmpty
+        ? message.senderPhone!.trim()
+        : (memberMatch?.phone ?? '').trim();
+    final formattedPhone =
+        rawPhone.isEmpty ? '' : PhoneCountries.formatDisplay(rawPhone);
     await showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
@@ -138,17 +159,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              CircleAvatar(
+              AppAvatar(
+                name: name,
+                photoPath: photoPath,
                 radius: 36,
-                backgroundColor: AppColors.secondarySurface,
-                child: Text(
-                  name.isNotEmpty ? name[0].toUpperCase() : '?',
-                  style: const TextStyle(
-                    fontSize: 28,
-                    fontWeight: FontWeight.w600,
-                    color: AppColors.primary,
-                  ),
-                ),
               ),
               const SizedBox(height: 12),
               Text(
@@ -157,10 +171,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                   fontWeight: FontWeight.w600,
                 ),
               ),
-              if (message.senderPhone?.isNotEmpty ?? false) ...[
+              if (formattedPhone.isNotEmpty) ...[
                 const SizedBox(height: 4),
                 Text(
-                  message.senderPhone!,
+                  formattedPhone,
                   style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                     color: AppColors.textSecondary,
                   ),

@@ -1424,5 +1424,51 @@ void main() {
         findsNothing,
       );
     });
+
+    testWidgets(
+        'Group sender profile bottom sheet displays sender profile photo via AppAvatar',
+        (tester) async {
+      const dataUrl =
+          'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+      const groupChat = Chat(id: 'g-avatar', name: 'LingoNew', isGroup: true);
+      final msgs = [
+        Message(
+          id: 'm1',
+          text: 'Hello everyone',
+          isOutgoing: false,
+          senderId: 'u-sala',
+          senderName: 'Sala',
+          senderPhone: '+94769898757',
+          senderPhotoPath: dataUrl,
+          createdAt: DateTime(2026, 12, 7, 23, 20),
+        ),
+      ];
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            chatsProvider.overrideWith(() => _FakeChatsNotifier([groupChat])),
+            messagesProvider.overrideWith(() => _FakeMessagesNotifier(msgs)),
+            sessionUserIdProvider.overrideWith((ref) => Stream.value('u-me')),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.light,
+            home: const ChatScreen(chatId: 'g-avatar'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Sala').first);
+      await tester.pumpAndSettle();
+
+      final sheetAvatar = tester.widget<AppAvatar>(
+        find.byWidgetPredicate(
+          (w) => w is AppAvatar && w.radius == 36 && w.photoPath == dataUrl,
+        ),
+      );
+      expect(sheetAvatar.name, 'Sala');
+      expect(find.text('+94 769898757'), findsAtLeastNWidgets(1));
+    });
   });
 }
