@@ -302,7 +302,6 @@ class ChatsNotifier extends Notifier<List<Chat>> {
         _lastUnread[chat.id] = chat.unreadCount;
       }
       _all = next;
-      final uid = repo.userId;
       if (uid != null) {
         _memoryCacheByUser[uid] = next;
       }
