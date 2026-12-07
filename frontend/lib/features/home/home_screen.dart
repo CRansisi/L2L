@@ -44,6 +44,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     final chats = ref.watch(chatsProvider);
+    final isLoadingChats = ref.read(chatsProvider.notifier).isLoading;
     final filter = ref.watch(filterProvider);
     final matchingChats = chats.where((chat) {
       switch (filter) {
@@ -119,30 +120,42 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           ),
           Expanded(
             child: visibleChats.isEmpty
-                ? (_query.isEmpty && filter != ChatFilter.all
-                    ? ChatFilterEmptyState(
-                        filter: filter,
-                        onViewAllChats: () => ref
-                            .read(filterProvider.notifier)
-                            .select(ChatFilter.all),
-                        onAddToFavourites: _openAddToFavourites,
-                        onCreateGroup: () =>
-                            context.push(RouteNames.createGroup),
+                ? (isLoadingChats && _query.isEmpty && filter == ChatFilter.all
+                    ? const Center(
+                        child: SizedBox(
+                          width: 28,
+                          height: 28,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2.5,
+                            color: AppColors.primary,
+                          ),
+                        ),
                       )
-                    : EmptyState(
-                        message: _query.isEmpty
-                            ? AppStrings.noChats
-                            : AppStrings.noResults,
-                        icon: Icons.chat_bubble_outline,
-                        actionLabel:
-                            _query.isNotEmpty ? AppStrings.clearSearch : null,
-                        onAction: _query.isNotEmpty
-                            ? () {
-                                _searchController.clear();
-                                setState(() => _query = '');
-                              }
-                            : null,
-                      ))
+                    : (_query.isEmpty && filter != ChatFilter.all
+                        ? ChatFilterEmptyState(
+                            filter: filter,
+                            onViewAllChats: () => ref
+                                .read(filterProvider.notifier)
+                                .select(ChatFilter.all),
+                            onAddToFavourites: _openAddToFavourites,
+                            onCreateGroup: () =>
+                                context.push(RouteNames.createGroup),
+                          )
+                        : EmptyState(
+                            message: _query.isEmpty
+                                ? AppStrings.noChats
+                                : AppStrings.noResults,
+                            icon: Icons.chat_bubble_outline,
+                            actionLabel: _query.isNotEmpty
+                                ? AppStrings.clearSearch
+                                : null,
+                            onAction: _query.isNotEmpty
+                                ? () {
+                                    _searchController.clear();
+                                    setState(() => _query = '');
+                                  }
+                                : null,
+                          )))
                 : ListView.separated(
                     itemCount: visibleChats.length,
                     separatorBuilder: (_, _) => const Divider(indent: 80),

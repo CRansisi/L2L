@@ -665,7 +665,8 @@ void main() {
       );
 
       expect(find.text('Hello friend'), findsOneWidget);
-      expect(find.text('Translated from Sinhala'), findsOneWidget);
+      expect(find.text('Translated from Sinhala'), findsNothing);
+      expect(find.text('- Sinhala'), findsNothing);
       expect(find.text(AppStrings.showOriginal), findsOneWidget);
       expect(find.text('ආයුබෝවන් යාලුවා'), findsNothing);
 
@@ -679,11 +680,13 @@ void main() {
       await tester.tap(find.text(AppStrings.showOriginal));
       await tester.pump();
       expect(find.text('ආයුබෝවන් යාලුවා'), findsOneWidget);
+      expect(find.text('- Sinhala'), findsOneWidget);
       expect(find.text(AppStrings.hideOriginal), findsOneWidget);
 
       await tester.tap(find.text(AppStrings.hideOriginal));
       await tester.pump();
       expect(find.text('ආයුබෝවන් යාලුවා'), findsNothing);
+      expect(find.text('- Sinhala'), findsNothing);
       expect(find.text(AppStrings.showOriginal), findsOneWidget);
     });
 

@@ -45,49 +45,30 @@ class TranslatedText extends StatelessWidget {
     final showTranslation =
         !hasFailed && !isPending && translatedText.isNotEmpty;
     final primaryText = showTranslation ? translatedText : originalText;
-    final canShowOriginal =
-        showTranslation && showOriginal && originalText.isNotEmpty;
-    final hasMeta = !isPending &&
-        !hasFailed &&
-        ((showTranslationLabel && sourceLanguage.isNotEmpty) ||
-            originalText.isNotEmpty);
+    final isTranslated = showTranslation &&
+        originalText.isNotEmpty &&
+        originalText.trim() != translatedText.trim();
+    final canShowOriginal = isTranslated && showOriginal;
+    final hasMeta = isTranslated;
     final footerGoesOnMetaRow =
         trailingFooter != null && hasMeta && !canShowOriginal && !isUncertain;
+    final originalFontSize = (fontSize - 2.5).clamp(11.0, 14.0);
 
     final metaWrap = hasMeta
-        ? Wrap(
-            spacing: 8,
-            runSpacing: 2,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              if (showTranslationLabel && sourceLanguage.isNotEmpty)
-                Text(
-                  AppStrings.translatedFrom.replaceFirst(
-                    '{language}',
-                    sourceLanguage,
+        ? GestureDetector(
+            onTap: onToggleOriginal,
+            child: Text(
+              showOriginal
+                  ? AppStrings.hideOriginal
+                  : AppStrings.showOriginal,
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    color: AppColors.primaryDeep,
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w500,
+                    decoration: TextDecoration.underline,
+                    decorationColor: AppColors.primaryDeep,
                   ),
-                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                        color: AppColors.textSecondary,
-                        fontSize: 12,
-                      ),
-                ),
-              if (originalText.isNotEmpty)
-                GestureDetector(
-                  onTap: onToggleOriginal,
-                  child: Text(
-                    showOriginal
-                        ? AppStrings.hideOriginal
-                        : AppStrings.showOriginal,
-                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                          color: AppColors.primaryDeep,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w500,
-                          decoration: TextDecoration.underline,
-                          decorationColor: AppColors.primaryDeep,
-                        ),
-                  ),
-                ),
-            ],
+            ),
           )
         : null;
 
@@ -158,7 +139,7 @@ class TranslatedText extends StatelessWidget {
         ],
         if (canShowOriginal) ...[
           const Padding(
-            padding: EdgeInsets.symmetric(vertical: 6),
+            padding: EdgeInsets.symmetric(vertical: 5),
             child: _DashedDivider(color: AppColors.border),
           ),
           Align(
@@ -168,16 +149,36 @@ class TranslatedText extends StatelessWidget {
                 ? SelectableText(
                     originalText,
                     style: textStyle?.copyWith(
+                      fontSize: originalFontSize,
+                      height: 1.32,
                       color: AppColors.textSecondary,
                     ),
                   )
                 : Text(
                     originalText,
                     style: textStyle?.copyWith(
+                      fontSize: originalFontSize,
+                      height: 1.32,
                       color: AppColors.textSecondary,
                     ),
                   ),
           ),
+          if (showTranslationLabel && sourceLanguage.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                widthFactor: 1.0,
+                child: Text(
+                  '- $sourceLanguage',
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: AppColors.textSecondary.withValues(alpha: 0.78),
+                        fontSize: 10,
+                        fontStyle: FontStyle.italic,
+                      ),
+                ),
+              ),
+            ),
         ],
         if (isUncertain)
           Container(

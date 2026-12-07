@@ -152,26 +152,38 @@ final chatCleanupProvider =
 );
 
 class ChatsNotifier extends Notifier<List<Chat>> {
+  static final Map<String, List<Chat>> _memoryCacheByUser = {};
   Timer? _debounce;
   final Set<String> _clearedIds = {};
   List<Chat> _all = const [];
   bool _initialLoaded = false;
+  bool _isLoading = false;
   final Map<String, int> _lastUnread = {};
+
+  bool get isLoading => _isLoading;
 
   @override
   List<Chat> build() {
     final userId = ref.watch(sessionUserIdProvider).valueOrNull;
     final repo = ref.watch(repositoryProvider);
     if (repo == null || userId == null) {
+      _isLoading = false;
       return const [];
+    }
+    final cached = _memoryCacheByUser[userId];
+    if (cached != null) {
+      _all = cached;
+      _isLoading = false;
+    } else {
+      _isLoading = true;
     }
     final channel = repo.subscribeInbox(_scheduleRefresh);
     ref.onDispose(() {
       _debounce?.cancel();
       repo.removeChannel(channel);
     });
-    refresh();
-    return const [];
+    Future.microtask(refresh);
+    return cached ?? const [];
   }
 
   void _scheduleRefresh() {
@@ -226,9 +238,18 @@ class ChatsNotifier extends Notifier<List<Chat>> {
         _lastUnread[chat.id] = chat.unreadCount;
       }
       _all = next;
-      state = _all;
+      final uid = repo.userId;
+      if (uid != null) {
+        _memoryCacheByUser[uid] = next;
+      }
+      _isLoading = false;
+      state = List<Chat>.of(_all);
     } catch (_) {
       // Keep the last known list; realtime/reconnect will refresh again.
+      if (_isLoading) {
+        _isLoading = false;
+        state = List<Chat>.of(_all);
+      }
     }
   }
 
@@ -361,6 +382,7 @@ final groupMembersProvider =
 });
 
 class MessagesNotifier extends FamilyNotifier<List<Message>, String> {
+  static final Map<String, List<Message>> _memoryCache = {};
   Timer? _debounce;
   final Map<String, Message> _outbox = {};
   final Map<String, ({String text, String? replyTo})> _outboxPayload = {};
@@ -369,6 +391,10 @@ class MessagesNotifier extends FamilyNotifier<List<Message>, String> {
   int _markedRead = 0;
   bool _ensureRequested = false;
   bool _initialLoadDone = false;
+  bool _isLoading = false;
+  String? _cacheKey;
+
+  bool get isLoading => _isLoading;
 
   @override
   List<Message> build(String arg) {
@@ -380,12 +406,22 @@ class MessagesNotifier extends FamilyNotifier<List<Message>, String> {
     _markedRead = 0;
     _ensureRequested = false;
     _initialLoadDone = false;
+    _cacheKey = null;
 
     final userId = ref.watch(sessionUserIdProvider).valueOrNull;
     final repo = ref.watch(repositoryProvider);
     ref.watch(chatCleanupProvider);
     if (repo == null || userId == null) {
+      _isLoading = false;
       return const [];
+    }
+    _cacheKey = '$userId:$arg';
+    final cached = _memoryCache[_cacheKey!];
+    if (cached != null) {
+      _server = cached;
+      _isLoading = false;
+    } else {
+      _isLoading = true;
     }
     final channel = repo.subscribeChat(
       arg,
@@ -399,6 +435,9 @@ class MessagesNotifier extends FamilyNotifier<List<Message>, String> {
       repo.removeChannel(channel);
     });
     Future.microtask(reload);
+    if (cached != null) {
+      return _visibleList();
+    }
     return const [];
   }
 
@@ -407,8 +446,12 @@ class MessagesNotifier extends FamilyNotifier<List<Message>, String> {
     _server = const [];
     _outbox.clear();
     _outboxPayload.clear();
+    if (_cacheKey != null) {
+      _memoryCache.remove(_cacheKey);
+    }
     hasMore = false;
     _markedRead = 0;
+    _isLoading = false;
     state = const [];
   }
 
@@ -417,7 +460,7 @@ class MessagesNotifier extends FamilyNotifier<List<Message>, String> {
     _debounce = Timer(const Duration(milliseconds: 250), reload);
   }
 
-  void _publish() {
+  List<Message> _visibleList() {
     final cleanup = ref.read(chatCleanupProvider);
     final cutoff = cleanup.cutoffFor(arg);
     final hideMessages =
@@ -439,10 +482,14 @@ class MessagesNotifier extends FamilyNotifier<List<Message>, String> {
         .whereType<String>()
         .toSet();
     _outbox.removeWhere((id, m) => serverClientIds.contains(id));
-    state = [
+    return [
       ...visibleServer,
       ..._outbox.values.where((m) => !hiddenIds.contains(m.id)),
     ];
+  }
+
+  void _publish() {
+    state = _visibleList();
   }
 
   List<Message> _mergeTimeline(List<Message> a, List<Message> b) {
@@ -479,10 +526,18 @@ class MessagesNotifier extends FamilyNotifier<List<Message>, String> {
           hasMore = false;
         }
       }
+      if (_cacheKey != null) {
+        _memoryCache[_cacheKey!] = _server;
+      }
+      _isLoading = false;
       _publish();
       await _syncReceiptsAndTranslations(repo);
     } catch (_) {
       // Offline: state stays; the reconnect subscription reloads from the DB.
+      if (_isLoading) {
+        _isLoading = false;
+        _publish();
+      }
     }
   }
 

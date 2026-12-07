@@ -1296,10 +1296,21 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               ),
             Expanded(
               child: messages.isEmpty && !isTyping
-                  ? const EmptyState(
-                      message: AppStrings.noMessages,
-                      icon: Icons.chat_bubble_outline,
-                    )
+                  ? (notifier.isLoading
+                      ? const Center(
+                          child: SizedBox(
+                            width: 28,
+                            height: 28,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2.5,
+                              color: AppColors.primary,
+                            ),
+                          ),
+                        )
+                      : const EmptyState(
+                          message: AppStrings.noMessages,
+                          icon: Icons.chat_bubble_outline,
+                        ))
                   : ListView.builder(
                       reverse: true,
                       controller: _scrollController,
