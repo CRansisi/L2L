@@ -569,12 +569,7 @@ class _ContactInfoScreenState extends ConsumerState<ContactInfoScreen> {
                             name: displayName,
                             phone: displayPhone,
                             avatarUrl: displayAvatar,
-                            onAvatarTap: _busy
-                                ? null
-                                : () => _showContactPhotoOptions(
-                                      displayName,
-                                      displayAvatar,
-                                    ),
+                            onAvatarTap: null,
                           ),
                           if (widget.showMessageButton) ...[
                             const SizedBox(height: 12),
@@ -711,27 +706,6 @@ class _ProfileCard extends StatelessWidget {
                       name: name,
                       photoPath: avatarUrl,
                       radius: 36,
-                    ),
-                  ),
-                  Positioned(
-                    right: -2,
-                    bottom: -2,
-                    child: Container(
-                      width: 28,
-                      height: 28,
-                      decoration: BoxDecoration(
-                        color: AppColors.primary,
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: AppColors.mainSurface,
-                          width: 2,
-                        ),
-                      ),
-                      child: const Icon(
-                        Icons.camera_alt,
-                        size: 14,
-                        color: Colors.white,
-                      ),
                     ),
                   ),
                 ],
