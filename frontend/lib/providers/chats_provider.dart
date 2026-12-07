@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
+import '../core/utils/chat_local_cache.dart';
 import '../core/utils/local_preferences.dart';
 import '../core/utils/notification_feedback_service.dart';
 import '../core/utils/system_notification_service.dart';
@@ -177,6 +178,7 @@ class ChatsNotifier extends Notifier<List<Chat>> {
       _isLoading = false;
     } else {
       _isLoading = true;
+      Future.microtask(() => _hydrateFromDisk(userId));
     }
     final channel = repo.subscribeInbox(_scheduleRefresh);
     ref.onDispose(() {
@@ -185,6 +187,17 @@ class ChatsNotifier extends Notifier<List<Chat>> {
     });
     Future.microtask(refresh);
     return cached ?? const [];
+  }
+
+  Future<void> _hydrateFromDisk(String userId) async {
+    final disk = await ChatLocalCache.loadChats(userId);
+    if (disk == null || disk.isEmpty) return;
+    // Only apply disk snapshot if fresh network data has not arrived yet.
+    if (_initialLoaded || _all.isNotEmpty) return;
+    _all = disk;
+    _memoryCacheByUser[userId] = disk;
+    _isLoading = false;
+    state = List<Chat>.of(_all);
   }
 
   void _scheduleRefresh() {
@@ -304,6 +317,7 @@ class ChatsNotifier extends Notifier<List<Chat>> {
       _all = next;
       if (uid != null) {
         _memoryCacheByUser[uid] = next;
+        unawaited(ChatLocalCache.saveChats(uid, next));
       }
       _isLoading = false;
       state = List<Chat>.of(_all);
@@ -637,6 +651,7 @@ class MessagesNotifier extends FamilyNotifier<List<Message>, String> {
       _isLoading = false;
     } else {
       _isLoading = true;
+      Future.microtask(() => _hydrateFromDisk(userId, arg));
     }
     final channel = repo.subscribeChat(
       arg,
@@ -656,6 +671,19 @@ class MessagesNotifier extends FamilyNotifier<List<Message>, String> {
     return const [];
   }
 
+  Future<void> _hydrateFromDisk(String userId, String chatId) async {
+    final disk = await ChatLocalCache.loadMessages(userId, chatId);
+    if (disk == null || disk.isEmpty) return;
+    // Only apply disk snapshot if fresh server messages have not arrived yet.
+    if (_initialLoadDone || _server.isNotEmpty || _cacheKey != '$userId:$chatId') {
+      return;
+    }
+    _server = disk;
+    _memoryCache[_cacheKey!] = disk;
+    _isLoading = false;
+    _publish();
+  }
+
   void clearLocalMessages() {
     _debounce?.cancel();
     _server = const [];
@@ -663,6 +691,10 @@ class MessagesNotifier extends FamilyNotifier<List<Message>, String> {
     _outboxPayload.clear();
     if (_cacheKey != null) {
       _memoryCache.remove(_cacheKey);
+      final parts = _cacheKey!.split(':');
+      if (parts.length >= 2) {
+        unawaited(ChatLocalCache.clearChatMessages(parts.first, arg));
+      }
     }
     hasMore = false;
     _markedRead = 0;
@@ -770,6 +802,10 @@ class MessagesNotifier extends FamilyNotifier<List<Message>, String> {
       }
       if (_cacheKey != null) {
         _memoryCache[_cacheKey!] = _server;
+        final uid = repo.userId;
+        if (uid != null) {
+          unawaited(ChatLocalCache.saveMessages(uid, arg, _server));
+        }
       }
       _isLoading = false;
       _publish();
