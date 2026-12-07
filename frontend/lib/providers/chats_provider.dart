@@ -202,7 +202,7 @@ class ChatsNotifier extends Notifier<List<Chat>> {
 
   void _scheduleRefresh() {
     _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 300), refresh);
+    _debounce = Timer(const Duration(milliseconds: 800), refresh);
   }
 
   Future<void> refresh() async {
@@ -704,7 +704,7 @@ class MessagesNotifier extends FamilyNotifier<List<Message>, String> {
 
   void _scheduleReload() {
     _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 250), reload);
+    _debounce = Timer(const Duration(milliseconds: 500), reload);
   }
 
   List<Message> _visibleList() {

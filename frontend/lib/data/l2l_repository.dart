@@ -3167,16 +3167,28 @@ final coveredActors = {
 
   RealtimeChannel subscribeInbox(void Function() onChange) {
     final channel = _client.channel('inbox:$userId');
-    for (final table in const [
-      'messages',
-      'message_translations',
-      'conversation_members',
-      'profiles',
-    ]) {
+    channel.onPostgresChanges(
+      event: PostgresChangeEvent.insert,
+      schema: 'public',
+      table: 'messages',
+      callback: (_) => onChange(),
+    );
+    channel.onPostgresChanges(
+      event: PostgresChangeEvent.update,
+      schema: 'public',
+      table: 'message_translations',
+      callback: (_) => onChange(),
+    );
+    if (userId != null) {
       channel.onPostgresChanges(
         event: PostgresChangeEvent.all,
         schema: 'public',
-        table: table,
+        table: 'conversation_members',
+        filter: PostgresChangeFilter(
+          type: PostgresChangeFilterType.eq,
+          column: 'user_id',
+          value: userId!,
+        ),
         callback: (_) => onChange(),
       );
     }
@@ -3184,8 +3196,7 @@ final coveredActors = {
     return channel;
   }
 
-  /// [onChange] fires on any relevant change and again after every (re)connect so
-  /// missed messages are always re-synced from the database.
+  /// [onChange] fires on relevant changes to this conversation.
   RealtimeChannel subscribeChat(
     String conversationId,
     void Function() onChange, {
@@ -3226,28 +3237,32 @@ final coveredActors = {
         ),
         callback: (_) => onMembershipChange(),
       );
-    }
-    for (final table in const [
-      'message_translations',
-      'message_receipts',
-      'profiles',
-      'blocked_users',
-    ]) {
       channel.onPostgresChanges(
         event: PostgresChangeEvent.all,
         schema: 'public',
-        table: table,
-        callback: (_) {
-          onChange();
-          if (table == 'profiles' || table == 'blocked_users') {
-            onMembershipChange?.call();
-          }
-        },
+        table: 'blocked_users',
+        callback: (_) => onMembershipChange(),
       );
     }
+    channel.onPostgresChanges(
+      event: PostgresChangeEvent.update,
+      schema: 'public',
+      table: 'message_translations',
+      callback: (_) => onChange(),
+    );
+    channel.onPostgresChanges(
+      event: PostgresChangeEvent.update,
+      schema: 'public',
+      table: 'message_receipts',
+      callback: (_) => onChange(),
+    );
+    var hasConnectedOnce = false;
     channel.subscribe((status, [error]) {
       if (status == RealtimeSubscribeStatus.subscribed) {
-        onChange();
+        if (hasConnectedOnce) {
+          onChange();
+        }
+        hasConnectedOnce = true;
       }
     });
     return channel;
