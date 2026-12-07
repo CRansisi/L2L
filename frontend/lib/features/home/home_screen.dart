@@ -119,35 +119,118 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }
 
   Future<void> _handleDeleteSelected(Set<String> selectedIds) async {
-    final confirm = await showDialog<bool>(
+    final chats = ref.read(chatsProvider);
+    final selectedChats =
+        chats.where((c) => selectedIds.contains(c.id)).toList();
+    final groupCount = selectedChats.where((c) => c.isGroup).length;
+    final allGroups =
+        selectedChats.isNotEmpty && groupCount == selectedChats.length;
+    final hasGroups = groupCount > 0;
+
+    final titleText = selectedIds.length == 1
+        ? (allGroups ? 'Delete this group?' : 'Delete this chat?')
+        : (allGroups
+            ? 'Delete ${selectedIds.length} groups?'
+            : 'Delete ${selectedIds.length} chats?');
+    final deleteLabel = selectedIds.length == 1
+        ? (allGroups ? 'Delete group' : 'Delete chat')
+        : (allGroups ? 'Delete groups' : 'Delete chats');
+    final checkboxLabel = selectedIds.length == 1
+        ? 'Also leave group'
+        : (allGroups ? 'Also leave groups' : 'Also leave selected groups');
+
+    var leaveGroups = false;
+    final result = await showDialog<({bool confirm, bool leaveGroups})>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(
-          selectedIds.length == 1
-              ? 'Delete this chat?'
-              : 'Delete ${selectedIds.length} selected chats?',
-        ),
-        content: const Text(
-          'Messages in this chat will be cleared from your chat list.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text(AppStrings.cancel),
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) => AlertDialog(
+          backgroundColor: AppColors.mainSurface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(24),
           ),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: AppColors.error),
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text(AppStrings.delete),
+          titlePadding: EdgeInsets.fromLTRB(
+            24,
+            22,
+            24,
+            hasGroups ? 12 : 20,
           ),
-        ],
+          contentPadding: const EdgeInsets.fromLTRB(16, 0, 24, 8),
+          actionsPadding: const EdgeInsets.fromLTRB(16, 4, 20, 16),
+          title: Text(
+            titleText,
+            style: Theme.of(dialogContext).textTheme.titleLarge?.copyWith(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w500,
+                  color: AppColors.textPrimary,
+                ),
+          ),
+          content: !hasGroups
+              ? null
+              : InkWell(
+                  borderRadius: BorderRadius.circular(10),
+                  onTap: () =>
+                      setDialogState(() => leaveGroups = !leaveGroups),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Checkbox(
+                          value: leaveGroups,
+                          activeColor: AppColors.primary,
+                          onChanged: (val) => setDialogState(
+                            () => leaveGroups = val ?? false,
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        Flexible(
+                          child: Text(
+                            checkboxLabel,
+                            style: Theme.of(dialogContext)
+                                .textTheme
+                                .bodyMedium
+                                ?.copyWith(color: AppColors.textPrimary),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text(
+                AppStrings.cancel,
+                style: TextStyle(
+                  color: AppColors.primary,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(
+                dialogContext,
+                (confirm: true, leaveGroups: leaveGroups),
+              ),
+              child: Text(
+                deleteLabel,
+                style: const TextStyle(
+                  color: AppColors.error,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
-    if (confirm != true || !mounted) {
+    if (result == null || !result.confirm || !mounted) {
       return;
     }
 
-    await ref.read(chatsProvider.notifier).deleteChats(selectedIds);
+    await ref
+        .read(chatsProvider.notifier)
+        .deleteChats(selectedIds, leaveGroups: result.leaveGroups);
     if (!mounted) {
       return;
     }
@@ -156,7 +239,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       SnackBar(
         content: Text(
           selectedIds.length == 1
-              ? 'Chat deleted.'
+              ? (allGroups ? 'Group deleted.' : 'Chat deleted.')
               : '${selectedIds.length} chats deleted.',
         ),
       ),
