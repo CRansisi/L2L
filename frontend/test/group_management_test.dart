@@ -438,7 +438,7 @@ void main() {
         findsOneWidget,
       );
       await tester.tap(
-        find.widgetWithText(FilledButton, AppStrings.removeMember),
+        find.widgetWithText(TextButton, AppStrings.removeMember),
       );
       await tester.pumpAndSettle();
       expect(repo.removedUserIds, ['u2']);
@@ -548,7 +548,7 @@ void main() {
 
       expect(find.text(AppStrings.clearChatConfirm), findsOneWidget);
       await tester.tap(
-        find.widgetWithText(FilledButton, AppStrings.clearChat),
+        find.widgetWithText(TextButton, AppStrings.clearChat),
       );
       await tester.pumpAndSettle();
 
@@ -564,7 +564,7 @@ void main() {
 
       expect(find.text(AppStrings.exitGroupConfirm), findsOneWidget);
       await tester.tap(
-        find.widgetWithText(FilledButton, AppStrings.exitGroup),
+        find.widgetWithText(TextButton, AppStrings.exitGroup),
       );
       await tester.pumpAndSettle();
 

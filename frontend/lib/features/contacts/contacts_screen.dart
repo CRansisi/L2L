@@ -35,13 +35,28 @@ class _ContactsScreenState extends ConsumerState<ContactsScreen> {
   }
 
   Future<void> _openChat(String contactId) async {
+    final existing = ref
+        .read(chatsProvider)
+        .where((c) => !c.isGroup && c.otherUserId == contactId)
+        .firstOrNull;
+    if (existing != null) {
+      if (mounted) {
+        context.push(RouteNames.chat.replaceFirst(
+          ':id',
+          Uri.encodeComponent(existing.id),
+        ));
+      }
+      return;
+    }
     final repo = ref.read(repositoryProvider);
     if (repo == null) {
       return;
     }
     try {
       final conversationId = await repo.createDirect(contactId);
-      await ref.read(chatsProvider.notifier).refresh();
+      ref
+          .read(chatsProvider.notifier)
+          .trackUnmessagedDirectChat(conversationId);
       if (mounted) {
         context.push(RouteNames.chat.replaceFirst(
           ':id',

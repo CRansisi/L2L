@@ -6,9 +6,13 @@ import '../../core/constants/app_strings.dart';
 import '../../core/router/route_names.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/utils/notification_feedback_service.dart';
+import '../../models/contact.dart';
+import '../../providers/backend_providers.dart';
 import '../../providers/chats_provider.dart';
+import '../../providers/contacts_provider.dart';
 import '../../providers/filter_provider.dart';
 import '../../shared/widgets/empty_state.dart';
+import '../contacts/contact_tile.dart';
 import 'add_favourites_sheet.dart';
 import 'chat_filter_empty_state.dart';
 import 'chat_list_tile.dart';
@@ -77,20 +81,49 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       final confirm = await showDialog<bool>(
         context: context,
         builder: (dialogContext) => AlertDialog(
-          title: const Text('Mute notifications?'),
+          backgroundColor: AppColors.mainSurface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(24),
+          ),
+          titlePadding: const EdgeInsets.fromLTRB(24, 22, 24, 10),
+          contentPadding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
+          actionsPadding: const EdgeInsets.fromLTRB(16, 4, 20, 16),
+          title: Text(
+            'Mute notifications?',
+            style: Theme.of(dialogContext).textTheme.titleLarge?.copyWith(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w500,
+                  color: AppColors.textPrimary,
+                ),
+          ),
           content: Text(
             selectedIds.length == 1
                 ? 'Notifications for this chat will be muted.'
                 : 'Notifications for ${selectedIds.length} selected chats will be muted.',
+            style: Theme.of(dialogContext).textTheme.bodyMedium?.copyWith(
+                  color: AppColors.textSecondary,
+                ),
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(dialogContext, false),
-              child: const Text(AppStrings.cancel),
+              child: const Text(
+                AppStrings.cancel,
+                style: TextStyle(
+                  color: AppColors.primary,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
             ),
-            FilledButton(
+            TextButton(
               onPressed: () => Navigator.pop(dialogContext, true),
-              child: const Text('Mute'),
+              child: const Text(
+                'Mute',
+                style: TextStyle(
+                  color: AppColors.primary,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
             ),
           ],
         ),
@@ -255,6 +288,48 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
   }
 
+  Future<void> _openContactChat(String contactId) async {
+    final existing = ref
+        .read(chatsProvider)
+        .where((c) => !c.isGroup && c.otherUserId == contactId)
+        .firstOrNull;
+    if (existing != null) {
+      if (mounted) {
+        context.push(
+          RouteNames.chat.replaceFirst(
+            ':id',
+            Uri.encodeComponent(existing.id),
+          ),
+        );
+      }
+      return;
+    }
+    final repo = ref.read(repositoryProvider);
+    if (repo == null) {
+      return;
+    }
+    try {
+      final conversationId = await repo.createDirect(contactId);
+      ref
+          .read(chatsProvider.notifier)
+          .trackUnmessagedDirectChat(conversationId);
+      if (mounted) {
+        context.push(
+          RouteNames.chat.replaceFirst(
+            ':id',
+            Uri.encodeComponent(conversationId),
+          ),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text(AppStrings.actionFailed)),
+        );
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final chats = ref.watch(chatsProvider);
@@ -283,9 +358,35 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           return chat.isGroup;
       }
     });
+    final trimmedQuery = _query.trim();
+    final queryLower = trimmedQuery.toLowerCase();
     final visibleChats = matchingChats
-        .where((chat) => chat.name.toLowerCase().contains(_query.toLowerCase()))
+        .where(
+          (chat) =>
+              queryLower.isEmpty ||
+              chat.name.toLowerCase().contains(queryLower) ||
+              (chat.otherUserPhone ?? '').toLowerCase().contains(queryLower),
+        )
         .toList();
+
+    final showContactResults =
+        trimmedQuery.isNotEmpty && filter == ChatFilter.all && !inSelectionMode;
+    final contacts = showContactResults
+        ? ref.watch(contactsProvider)
+        : const <Contact>[];
+    final existingDirectUserIds = visibleChats
+        .where((c) => !c.isGroup && c.otherUserId != null)
+        .map((c) => c.otherUserId!)
+        .toSet();
+    final matchingContacts = showContactResults
+        ? contacts
+            .where(
+              (contact) =>
+                  !existingDirectUserIds.contains(contact.id) &&
+                  contact.name.toLowerCase().contains(queryLower),
+            )
+            .toList()
+        : const <Contact>[];
 
     return PopScope(
       canPop: !inSelectionMode,
@@ -385,7 +486,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             ),
           ),
           Expanded(
-            child: visibleChats.isEmpty
+            child: visibleChats.isEmpty && matchingContacts.isEmpty
                 ? (isLoadingChats && _query.isEmpty && filter == ChatFilter.all
                     ? const Center(
                         child: SizedBox(
@@ -422,26 +523,57 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                   }
                                 : null,
                           )))
-                : ListView.separated(
-                    itemCount: visibleChats.length,
-                    separatorBuilder: (_, _) => const Divider(indent: 80),
-                    itemBuilder: (context, index) {
-                      final chat = visibleChats[index];
-                      final selected = activeSelectedIds.contains(chat.id);
-                      return ChatListTile(
-                        chat: chat,
-                        isSelected: selected,
-                        onLongPress: () => _toggleSelection(chat.id),
-                        onTap: inSelectionMode
-                            ? () => _toggleSelection(chat.id)
-                            : () => context.push(
-                                  RouteNames.chat.replaceFirst(
-                                    ':id',
-                                    Uri.encodeComponent(chat.id),
-                                  ),
+                : ListView(
+                    children: [
+                      for (var i = 0; i < visibleChats.length; i++) ...[
+                        if (i > 0) const Divider(indent: 80),
+                        Builder(
+                          builder: (context) {
+                            final chat = visibleChats[i];
+                            final selected =
+                                activeSelectedIds.contains(chat.id);
+                            return ChatListTile(
+                              chat: chat,
+                              isSelected: selected,
+                              onLongPress: () => _toggleSelection(chat.id),
+                              onTap: inSelectionMode
+                                  ? () => _toggleSelection(chat.id)
+                                  : () => context.push(
+                                        RouteNames.chat.replaceFirst(
+                                          ':id',
+                                          Uri.encodeComponent(chat.id),
+                                        ),
+                                      ),
+                            );
+                          },
+                        ),
+                      ],
+                      if (matchingContacts.isNotEmpty) ...[
+                        if (visibleChats.isNotEmpty)
+                          const Divider(height: 1),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
+                          child: Text(
+                            'Contacts on Link2Lanka',
+                            style: Theme.of(context)
+                                .textTheme
+                                .labelMedium
+                                ?.copyWith(
+                                  color: AppColors.textSecondary,
+                                  fontWeight: FontWeight.w700,
                                 ),
-                      );
-                    },
+                          ),
+                        ),
+                        for (var i = 0; i < matchingContacts.length; i++) ...[
+                          if (i > 0) const Divider(indent: 80),
+                          ContactTile(
+                            contact: matchingContacts[i],
+                            onTap: () =>
+                                _openContactChat(matchingContacts[i].id),
+                          ),
+                        ],
+                      ],
+                    ],
                   ),
           ),
         ],
