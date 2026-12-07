@@ -55,11 +55,16 @@ async function processJob(db: SupabaseClient, job: Job): Promise<"done" | "retry
   };
 
   const { data: message } = await db.from("messages")
-    .select("id, conversation_id, original_text, conversation_sequence, reply_to_message_id, revision, deleted_at, detected_language")
+    .select("id, conversation_id, original_text, conversation_sequence, reply_to_message_id, revision, deleted_at, detected_language, created_at")
     .eq("id", job.message_id).maybeSingle();
 
-  // Stale (edited/deleted) message: nothing to translate for this revision.
-  if (!message || message.deleted_at || message.revision !== job.message_revision) {
+  // Stale (edited/deleted) message or client-side E2EE ciphertext: never translate on server.
+  if (
+    !message ||
+    message.deleted_at ||
+    message.revision !== job.message_revision ||
+    message.original_text.startsWith("e2ee:v1:")
+  ) {
     await db.from("translation_jobs").update({ status: "completed", locked_until: null }).eq("id", job.id);
     return "skipped";
   }

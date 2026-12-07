@@ -82,8 +82,11 @@ export async function notifyRecipients(
     if (prefs.muted) continue;
     const { data: tokens } = await db.from("device_tokens").select("device_token")
       .eq("user_id", m.user_id).eq("is_active", true);
-    // Private by default: show text only if this user enabled previews.
-    const body = prefs.preview ? message.original_text.slice(0, 80) : "New message";
+    // Private by default: show text only if this user enabled previews and message is not E2EE.
+    const isEncrypted = message.original_text.startsWith("e2ee:v1:");
+    const body = isEncrypted
+      ? "Encrypted message"
+      : (prefs.preview ? message.original_text.slice(0, 80) : "New message");
     await sendPush(
       db,
       (tokens ?? []).map((t) => t.device_token),

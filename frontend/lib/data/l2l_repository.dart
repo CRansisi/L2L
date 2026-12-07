@@ -6,6 +6,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../core/constants/app_languages.dart';
 import '../core/utils/device_contacts_service.dart';
+import '../core/utils/e2ee_service.dart';
 import '../core/utils/local_preferences.dart';
 import '../models/app_settings.dart';
 import '../models/chat.dart';
@@ -555,6 +556,62 @@ class L2LRepository {
   }
 
   final Map<String, ({String url, DateTime expiresAt})> _signedUrlCache = {};
+  String? _e2eeKeyPublishedForUser;
+
+  /// Ensures this device's X25519 public key is published to `profiles.e2ee_public_key`.
+  /// Private keys never leave the device.
+  Future<void> ensureE2eePublicKey() async {
+    final uid = userId;
+    if (uid == null || _e2eeKeyPublishedForUser == uid) return;
+    try {
+      final pubKey = await E2eeService.instance.ensurePublicKey(uid);
+      await _client
+          .from('profiles')
+          .update({'e2ee_public_key': pubKey}).eq('id', uid);
+      _e2eeKeyPublishedForUser = uid;
+    } catch (_) {
+      // Best-effort; will retry on next load/send.
+    }
+  }
+
+  /// Calls the stateless, zero-retention `translate-ephemeral` Edge Function for
+  /// a locally decrypted E2EE message and caches the result on-device only.
+  Future<({String text, String lang, bool ambiguous})?> _translateEphemeral({
+    required String messageId,
+    required String plaintext,
+    required String targetLanguage,
+    required String translationStyle,
+  }) async {
+    final cacheKey = '${messageId}_${targetLanguage}_$translationStyle';
+    final cached = await E2eeService.instance.getCachedTranslation(cacheKey);
+    if (cached != null) return cached;
+    try {
+      final res = await _client.functions.invoke(
+        'translate-ephemeral',
+        body: {
+          'text': plaintext,
+          'target_language': targetLanguage,
+          'translation_style': translationStyle,
+        },
+      );
+      final data = res.data;
+      if (data is Map) {
+        final translated = (data['translated_text'] as String?)?.trim() ?? '';
+        final detected = (data['detected_language'] as String?)?.trim() ?? '';
+        final ambiguous = data['ambiguity_detected'] == true;
+        if (translated.isNotEmpty) {
+          await E2eeService.instance.saveCachedTranslation(
+            cacheKey,
+            translatedText: translated,
+            detectedLang: detected,
+            ambiguous: ambiguous,
+          );
+          return (text: translated, lang: detected, ambiguous: ambiguous);
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
 
   Future<String?> _resolveAttachmentUrl(String storagePath) async {
     final trimmed = storagePath.trim();
@@ -780,6 +837,7 @@ class L2LRepository {
   }
 
   Future<List<Chat>> listConversations() async {
+    unawaited(ensureE2eePublicKey());
 final initial = await Future.wait<dynamic>([
   _client.rpc('list_conversations'),
   _savedContactsMap(),
@@ -907,6 +965,13 @@ final avatarOverrides = initial[4];
       }
 
       var lastMsg = row['last_message_text'] as String?;
+      if (E2eeService.isEncrypted(lastMsg) && userId != null) {
+        final decrypted = await E2eeService.instance.decryptEnvelope(
+          userId: userId!,
+          envelope: lastMsg!,
+        );
+        lastMsg = decrypted ?? '🔒 Encrypted message';
+      }
       var lastMsgAt =
           DateTime.tryParse(row['last_message_at'] as String? ?? '');
       var lastSenderId = row['last_message_sender_id'] as String?;
@@ -2337,7 +2402,26 @@ final avatarOverrides = initial[4];
       final row = r as Map<String, dynamic>;
       final mine = row['sender_id'] == userId;
       final deleted = row['deleted_at'] != null;
-      final original = row['original_text'] as String;
+      final rawOriginal = row['original_text'] as String;
+      final isE2ee = !deleted && E2eeService.isEncrypted(rawOriginal);
+      String original = rawOriginal;
+      bool e2eeDecrypted = false;
+      bool e2eeFailedDecrypt = false;
+      if (isE2ee) {
+        final dec = userId == null
+            ? null
+            : await E2eeService.instance.decryptEnvelope(
+                userId: userId!,
+                envelope: rawOriginal,
+              );
+        if (dec != null) {
+          original = dec;
+          e2eeDecrypted = true;
+        } else {
+          original = '🔒 Encrypted message';
+          e2eeFailedDecrypt = true;
+        }
+      }
       final revision = row['revision'] as int;
       final translations =
           (row['message_translations'] as List?)?.cast<Map<String, dynamic>>() ??
@@ -2350,9 +2434,35 @@ final avatarOverrides = initial[4];
           tr = t;
         }
       }
-      final status = tr?['translation_status'] as String?;
-      final translated = tr?['translated_text'] as String?;
-      final completed = status == 'completed' && (translated?.isNotEmpty ?? false);
+      var status = tr?['translation_status'] as String?;
+      var translated = tr?['translated_text'] as String?;
+      var completed = status == 'completed' && (translated?.isNotEmpty ?? false);
+      var detectedLang = row['detected_language'] as String?;
+      var ambiguityDetected = tr?['ambiguity_detected'] == true;
+
+      if (isE2ee && e2eeDecrypted && !mine) {
+        final eph = await _translateEphemeral(
+          messageId: row['id'] as String,
+          plaintext: original,
+          targetLanguage: lang,
+          translationStyle: style,
+        );
+        if (eph != null) {
+          translated = eph.text;
+          completed = true;
+          status = 'completed';
+          if (eph.lang.isNotEmpty) detectedLang = eph.lang;
+          ambiguityDetected = eph.ambiguous;
+        } else {
+          completed = true;
+          translated = original;
+          status = 'completed';
+        }
+      } else if (isE2ee && e2eeFailedDecrypt) {
+        completed = true;
+        translated = original;
+        status = 'completed';
+      }
       final replyId = row['reply_to_message_id'] as String?;
       final replyRow = replyId == null ? null : byId[replyId];
       String? replyPreview;
@@ -2488,15 +2598,15 @@ final avatarOverrides = initial[4];
           isOutgoing: mine,
           originalText: original,
           sourceLanguage: AppLanguages.byCode(
-                    row['detected_language'] as String?,
+                    detectedLang,
                   )?.name ??
-              (row['detected_language'] as String?) ??
+              detectedLang ??
               '',
           senderId: row['sender_id'] as String?,
           senderName: (row['sender'] as Map?)?['display_name'] as String?,
           senderPhone: (row['sender'] as Map?)?['phone'] as String?,
           senderPhotoPath: (row['sender'] as Map?)?['avatar_url'] as String?,
-          isUncertain: !mine && completed && (tr?['ambiguity_detected'] == true),
+          isUncertain: !mine && completed && ambiguityDetected,
           hasFailed: !mine && status == 'failed',
           isPending: !mine && !completed && status != 'failed',
           sequence: (row['conversation_sequence'] as num).toInt(),
@@ -2750,15 +2860,57 @@ final coveredActors = {
     required String clientMessageId,
     required String text,
     String? replyToId,
+    bool encrypt = false,
   }) async {
     final blockStatus = await getDirectBlockStatus(conversationId);
     if (blockStatus.isBlocked) {
       throw Exception('conversation_blocked');
     }
+
+    var outboundText = text;
+    if (encrypt &&
+        userId != null &&
+        text.trim().isNotEmpty &&
+        !text.startsWith(Message.phoneChangeMarkerPrefix) &&
+        !E2eeService.isEncrypted(text)) {
+      try {
+        await ensureE2eePublicKey();
+        final members = await _client
+            .from('conversation_members')
+            .select('user_id, profile:profiles(e2ee_public_key)')
+            .eq('conversation_id', conversationId)
+            .isFilter('left_at', null) as List;
+        final recipientKeys = <String, String>{};
+        var allMembersHaveKeys = members.isNotEmpty;
+        for (final dynamic m in members) {
+          final row = m as Map<String, dynamic>;
+          final mid = row['user_id'] as String?;
+          final pub = ((row['profile'] as Map?)?['e2ee_public_key'] as String?)
+              ?.trim();
+          if (mid != null && pub != null && pub.isNotEmpty) {
+            recipientKeys[mid] = pub;
+          } else {
+            allMembersHaveKeys = false;
+          }
+        }
+        if (allMembersHaveKeys && recipientKeys.containsKey(userId)) {
+          final envelope = await E2eeService.instance.encryptForRecipients(
+            plaintext: text,
+            recipientPublicKeys: recipientKeys,
+          );
+          if (envelope != null) {
+            outboundText = envelope;
+          }
+        }
+      } catch (_) {
+        // Fallback to standard send if key lookup fails so message is never lost.
+      }
+    }
+
     await _client.functions.invoke('send-message', body: {
       'conversation_id': conversationId,
       'client_message_id': clientMessageId,
-      'text': text,
+      'text': outboundText,
       if (replyToId != null) 'reply_to_message_id': replyToId,
     });
   }
