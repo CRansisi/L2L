@@ -457,18 +457,38 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   }
 
   Future<void> _pickDocumentAttachment() async {
-    final picked = await pickDocumentFile();
-    if (!mounted) {
-      return;
-    }
-    if (picked == null) {
-      if (!kIsWeb) {
+    PickedDocument? picked;
+    try {
+      picked = await pickDocumentFile();
+    } on DocumentTooLargeException {
+      if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Document picking is currently available on web.'),
+            content: Text('Document must be 10 MB or smaller.'),
           ),
         );
       }
+      return;
+    } on DocumentPickerUnsupportedException {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Document picking is not supported on this device.'),
+          ),
+        );
+      }
+      return;
+    } on PlatformException {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Unable to open document picker.'),
+          ),
+        );
+      }
+      return;
+    }
+    if (!mounted || picked == null) {
       return;
     }
     if (picked.bytes.length > maxDocumentAttachmentBytes) {

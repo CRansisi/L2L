@@ -1,20 +1,29 @@
 package com.bhashabridge.bhasha_bridge
 
 import android.Manifest
+import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.ContentProviderOperation
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.provider.ContactsContract
+import android.provider.OpenableColumns
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.ByteArrayOutputStream
 import java.io.File
 
 class MainActivity : FlutterActivity() {
     private val channelName = "com.bhashabridge.bhasha_bridge/device_contacts"
     private val shareChannelName = "com.bhashabridge.bhasha_bridge/share"
+    private val documentChannelName = "com.bhashabridge.bhasha_bridge/documents"
+    private val pickDocumentRequestCode = 4102
+    private val maxDocumentBytes = 10 * 1024 * 1024
+    private var pendingDocumentResult: MethodChannel.Result? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -76,6 +85,168 @@ class MainActivity : FlutterActivity() {
                     result.notImplemented()
                 }
             }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, documentChannelName)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "pickDocument" -> {
+                        pendingDocumentResult?.success(null)
+                        pendingDocumentResult = result
+                        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                            type = "*/*"
+                        }
+                        try {
+                            @Suppress("DEPRECATION")
+                            startActivityForResult(intent, pickDocumentRequestCode)
+                        } catch (e: Exception) {
+                            pendingDocumentResult = null
+                            result.error("PICK_DOCUMENT_FAILED", e.message, null)
+                        }
+                    }
+
+                    "openDocument" -> {
+                        val filePath = call.argument<String>("filePath") ?: ""
+                        val mimeType = call.argument<String>("mimeType") ?: ""
+                        val title = call.argument<String>("title") ?: "Open document"
+                        try {
+                            val file = File(filePath)
+                            if (!file.exists()) {
+                                result.success(false)
+                                return@setMethodCallHandler
+                            }
+                            val uri = FileProvider.getUriForFile(
+                                this,
+                                "${packageName}.fileprovider",
+                                file,
+                            )
+                            val resolvedMime = mimeType.trim().ifEmpty { "*/*" }
+                            val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                                setDataAndType(uri, resolvedMime)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            try {
+                                startActivity(Intent.createChooser(viewIntent, title))
+                            } catch (_: ActivityNotFoundException) {
+                                val fallbackShare = Intent(Intent.ACTION_SEND).apply {
+                                    type = resolvedMime
+                                    putExtra(Intent.EXTRA_STREAM, uri)
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                                startActivity(Intent.createChooser(fallbackShare, title))
+                            }
+                            result.success(true)
+                        } catch (e: Exception) {
+                            result.error("OPEN_DOCUMENT_FAILED", e.message, null)
+                        }
+                    }
+
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != pickDocumentRequestCode) {
+            return
+        }
+        val callback = pendingDocumentResult ?: return
+        pendingDocumentResult = null
+        val uri: Uri? = if (resultCode == Activity.RESULT_OK) data?.data else null
+        if (uri == null) {
+            callback.success(null)
+            return
+        }
+
+        Thread {
+            try {
+                var fileName = ""
+                var reportedSize = -1L
+                contentResolver.query(
+                    uri,
+                    arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                    null,
+                    null,
+                    null,
+                )?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        if (nameIdx >= 0) {
+                            fileName = cursor.getString(nameIdx) ?: ""
+                        }
+                        val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                        if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
+                            reportedSize = cursor.getLong(sizeIdx)
+                        }
+                    }
+                }
+                if (fileName.isBlank()) {
+                    fileName = uri.lastPathSegment?.substringAfterLast('/') ?: "document"
+                }
+                if (reportedSize > maxDocumentBytes) {
+                    runOnUiThread {
+                        callback.success(
+                            mapOf(
+                                "tooLarge" to true,
+                                "fileName" to fileName,
+                            ),
+                        )
+                    }
+                    return@Thread
+                }
+
+                val mimeType = contentResolver.getType(uri) ?: ""
+                val buffer = ByteArrayOutputStream()
+                val chunk = ByteArray(16 * 1024)
+                var totalRead = 0
+                var tooLarge = false
+                contentResolver.openInputStream(uri)?.use { input ->
+                    while (true) {
+                        val read = input.read(chunk)
+                        if (read == -1) break
+                        totalRead += read
+                        if (totalRead > maxDocumentBytes) {
+                            tooLarge = true
+                            break
+                        }
+                        buffer.write(chunk, 0, read)
+                    }
+                } ?: run {
+                    runOnUiThread { callback.success(null) }
+                    return@Thread
+                }
+
+                if (tooLarge) {
+                    runOnUiThread {
+                        callback.success(
+                            mapOf(
+                                "tooLarge" to true,
+                                "fileName" to fileName,
+                            ),
+                        )
+                    }
+                    return@Thread
+                }
+
+                val bytes = buffer.toByteArray()
+                runOnUiThread {
+                    callback.success(
+                        mapOf(
+                            "bytes" to bytes,
+                            "fileName" to fileName,
+                            "mimeType" to mimeType,
+                        ),
+                    )
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    callback.error("READ_DOCUMENT_FAILED", e.message, null)
+                }
+            }
+        }.start()
     }
 
     private fun hasContactsPermissions(): Boolean {

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:bhasha_bridge/core/constants/app_strings.dart';
 import 'package:bhasha_bridge/core/router/route_names.dart';
 import 'package:bhasha_bridge/core/theme/app_theme.dart';
+import 'package:bhasha_bridge/core/utils/document_service.dart';
 import 'package:bhasha_bridge/core/utils/local_preferences.dart';
 import 'package:bhasha_bridge/data/l2l_repository.dart';
 import 'package:bhasha_bridge/features/chat/chat_app_bar.dart';
@@ -24,6 +25,7 @@ import 'package:bhasha_bridge/providers/backend_providers.dart';
 import 'package:bhasha_bridge/providers/chats_provider.dart';
 import 'package:bhasha_bridge/providers/contacts_provider.dart';
 import 'package:bhasha_bridge/providers/profile_provider.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -1863,6 +1865,55 @@ void main() {
       expect(find.byIcon(Icons.shield_outlined), findsNothing);
       expect(find.textContaining('Messages are shown in'), findsNothing);
       expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Android document picker attaches and sends picked document via MethodChannel without web-only message',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      const channel = MethodChannel('com.bhashabridge.bhasha_bridge/documents');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      String? lastMethod;
+      var pickResponse = <String, dynamic>{
+        'bytes': Uint8List.fromList(utf8.encode('Sample PDF bytes')),
+        'fileName': 'notes.pdf',
+        'mimeType': 'application/pdf',
+      };
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        lastMethod = call.method;
+        if (call.method == 'pickDocument') {
+          return pickResponse;
+        }
+        return null;
+      });
+
+      try {
+        final picked = await pickDocumentFile();
+        expect(lastMethod, 'pickDocument');
+        expect(picked, isNotNull);
+        expect(picked!.fileName, 'notes.pdf');
+        expect(picked.mimeType, 'application/pdf');
+        expect(picked.bytes, utf8.encode('Sample PDF bytes'));
+
+        // Cancelling returns null cleanly without throwing or showing web-only message.
+        messenger.setMockMethodCallHandler(channel, (call) async => null);
+        final cancelled = await pickDocumentFile();
+        expect(cancelled, isNull);
+
+        // Files larger than 10 MB throw DocumentTooLargeException.
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          return <String, dynamic>{'tooLarge': true, 'fileName': 'big.pdf'};
+        });
+        await expectLater(
+          pickDocumentFile(),
+          throwsA(isA<DocumentTooLargeException>()),
+        );
+      } finally {
+        messenger.setMockMethodCallHandler(channel, null);
+        debugDefaultTargetPlatformOverride = null;
+      }
     },
   );
 }
