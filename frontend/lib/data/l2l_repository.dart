@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../core/constants/app_languages.dart';
@@ -12,6 +13,7 @@ import '../models/app_settings.dart';
 import '../models/chat.dart';
 import '../models/chat_storage_info.dart';
 import '../models/contact.dart';
+import '../models/image_translation.dart';
 import '../models/message.dart';
 import '../models/user_profile.dart';
 import '../models/voice_snippet.dart';
@@ -3217,6 +3219,75 @@ final coveredActors = {
       }
     });
     return channel;
+  }
+
+  final Map<String, ImageTranslationResult> _imageTranslationCache = {};
+
+  /// Reads text in a photo (e.g. Tamil/Sinhala banner, flyer, notice) via
+  /// Google Gemini Multimodal Vision (`translate-image` Edge Function) and
+  /// translates it into the user's preferred language.
+  /// Results are cached locally on device; nothing is persisted in Supabase.
+  Future<ImageTranslationResult> translateImage({
+    required Uint8List imageBytes,
+    required String mimeType,
+    String? targetLanguage,
+    String? conversationId,
+    String? cacheKey,
+  }) async {
+    final me = await _myProfile();
+    final chatOverrideLang = conversationId != null
+        ? await getConversationLanguage(conversationId)
+        : null;
+    final lang = (targetLanguage != null && targetLanguage.isNotEmpty)
+        ? targetLanguage
+        : (chatOverrideLang ?? (me['preferred_language'] as String?) ?? 'en');
+    final style = (me['preferred_translation_style'] as String?) ?? 'natural';
+
+    final effectiveKey = cacheKey != null && cacheKey.isNotEmpty
+        ? 'l2l_img_tr_v1_${cacheKey}_${lang}_$style'
+        : null;
+
+    if (effectiveKey != null) {
+      final mem = _imageTranslationCache[effectiveKey];
+      if (mem != null) return mem;
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        final raw = prefs.getString(effectiveKey);
+        if (raw != null && raw.isNotEmpty) {
+          final cached = ImageTranslationResult.fromJson(
+            jsonDecode(raw) as Map<String, dynamic>,
+          );
+          _imageTranslationCache[effectiveKey] = cached;
+          return cached;
+        }
+      } catch (_) {}
+    }
+
+    final res = await _client.functions.invoke(
+      'translate-image',
+      body: {
+        'image_base64': base64Encode(imageBytes),
+        'mime_type': mimeType.startsWith('image/') ? mimeType : 'image/jpeg',
+        'target_language': lang,
+        'translation_style': style,
+      },
+    );
+    final data = res.data;
+    if (data is! Map) {
+      throw Exception('invalid_image_translation_response');
+    }
+    final result = ImageTranslationResult.fromJson(
+      data.cast<String, dynamic>(),
+    );
+
+    if (effectiveKey != null) {
+      _imageTranslationCache[effectiveKey] = result;
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(effectiveKey, jsonEncode(result.toJson()));
+      } catch (_) {}
+    }
+    return result;
   }
 
   Future<void> removeChannel(RealtimeChannel channel) =>
