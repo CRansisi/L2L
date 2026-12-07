@@ -987,6 +987,7 @@ class MessagesNotifier extends FamilyNotifier<List<Message>, String> {
         clientMessageId: clientId,
         text: payload.text,
         replyToId: payload.replyTo,
+        encrypt: ref.read(settingsProvider).e2eeEnabled,
       );
       _outboxPayload.remove(clientId);
       await reload();

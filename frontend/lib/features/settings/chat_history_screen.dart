@@ -173,6 +173,19 @@ class ChatHistoryScreen extends ConsumerWidget {
           ),
           const SizedBox(height: 14),
           _SectionCard(
+            title: 'Privacy & Encryption',
+            child: SwitchTile(
+              title: 'End-to-End Encrypted Mode',
+              subtitle:
+                  'Encrypt outgoing messages on-device (X25519 + AES-256-GCM) so Supabase only stores ciphertext, and translate via zero-retention endpoint after local decryption.',
+              value: settings.e2eeEnabled,
+              onChanged: (value) => notifier.update(
+                settings.copyWith(e2eeEnabled: value),
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+          _SectionCard(
             title: AppStrings.chatDisplayPreferences,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,

@@ -128,6 +128,7 @@ class AppSettings {
     this.showTranslationLabels = true,
     this.compactMode = false,
     this.translationStyle = TranslationStyle.natural,
+    this.e2eeEnabled = false,
   });
 
   final bool showOriginalByDefault;
@@ -143,6 +144,7 @@ class AppSettings {
   final bool showTranslationLabels;
   final bool compactMode;
   final TranslationStyle translationStyle;
+  final bool e2eeEnabled;
 
   AppSettings copyWith({
     bool? showOriginalByDefault,
@@ -158,6 +160,7 @@ class AppSettings {
     bool? showTranslationLabels,
     bool? compactMode,
     TranslationStyle? translationStyle,
+    bool? e2eeEnabled,
   }) {
     return AppSettings(
       showOriginalByDefault:
@@ -175,6 +178,7 @@ class AppSettings {
           showTranslationLabels ?? this.showTranslationLabels,
       compactMode: compactMode ?? this.compactMode,
       translationStyle: translationStyle ?? this.translationStyle,
+      e2eeEnabled: e2eeEnabled ?? this.e2eeEnabled,
     );
   }
 
@@ -193,6 +197,7 @@ class AppSettings {
         'show_translation_labels': showTranslationLabels,
         'compact_mode': compactMode,
         'translation_style': translationStyle.apiValue,
+        'e2ee_enabled': e2eeEnabled,
       };
 
   factory AppSettings.fromJson(
@@ -219,6 +224,7 @@ class AppSettings {
       translationStyle: TranslationStyle.fromApi(
         preferredStyle ?? (json['translation_style'] as String?),
       ),
+      e2eeEnabled: json['e2ee_enabled'] as bool? ?? false,
     );
   }
 }

@@ -100,15 +100,23 @@ Deno.serve(handle(async (req) => {
   const apiKey = Deno.env.get("GEMINI_API_KEY");
   if (!apiKey) throw new HttpError(503, "gemini_not_configured");
 
-  // Optionally fetch the last 3 messages of the conversation (RLS-checked as calling user).
+  // Optionally fetch the last 3 messages within the active session window (default 3h).
   let recentContext: string[] = [];
   if (conversationId) {
     try {
-      const { data: rows } = await userClient(req)
+      const maxAgeHours = Number(Deno.env.get("CONTEXT_MAX_AGE_HOURS") ?? 3);
+      const cutoffIso = Number.isFinite(maxAgeHours) && maxAgeHours > 0
+        ? new Date(Date.now() - maxAgeHours * 60 * 60 * 1000).toISOString()
+        : null;
+      let ctxQuery = userClient(req)
         .from("messages")
         .select("original_text")
         .eq("conversation_id", conversationId)
-        .is("deleted_at", null)
+        .is("deleted_at", null);
+      if (cutoffIso) {
+        ctxQuery = ctxQuery.gte("created_at", cutoffIso);
+      }
+      const { data: rows } = await ctxQuery
         .order("conversation_sequence", { ascending: false })
         .limit(3);
       recentContext = (rows ?? []).reverse().map((r: any) => String(r.original_text ?? ""));
