@@ -13,6 +13,7 @@ import '../models/chat.dart';
 import '../models/chat_storage_info.dart';
 import '../models/message.dart';
 import 'backend_providers.dart';
+import 'profile_provider.dart';
 import 'settings_provider.dart';
 
 class ChatCleanupState {
@@ -198,19 +199,82 @@ class ChatsNotifier extends Notifier<List<Chat>> {
     }
     try {
       final fetched = await repo.listConversations();
+      final uid = repo.userId;
       final cleanup = ref.read(chatCleanupProvider);
-      final next = fetched.map((chat) {
+      final pinnedOrder = await LocalPreferences.loadPinnedChatIds(userId: uid);
+      final mutedIds = await LocalPreferences.loadMutedChatIds(userId: uid);
+      final deletedAtMap =
+          await LocalPreferences.loadDeletedChatTimestamps(userId: uid);
+      final localPinnedStates =
+          await LocalPreferences.loadPinnedChatStates(userId: uid);
+      final pinnedMessageStates =
+          Map<String, ChatPinState>.from(localPinnedStates);
+      try {
+        final remotePinnedStates = await repo.fetchPinnedMessageStates();
+        if (remotePinnedStates.isNotEmpty) {
+          pinnedMessageStates.addAll(remotePinnedStates);
+          await LocalPreferences.savePinnedChatStates(
+            pinnedMessageStates,
+            userId: uid,
+          );
+        }
+      } catch (_) {}
+      final myProfileName = (ref.read(profileProvider)?.name ?? '').trim();
+
+      final filtered = <Chat>[];
+      for (final chat in fetched) {
+        final deletedAt = deletedAtMap[chat.id];
+        if (deletedAt != null &&
+            chat.unreadCount == 0 &&
+            (chat.lastMessageAt == null ||
+                !chat.lastMessageAt!.isAfter(deletedAt))) {
+          continue;
+        }
         final cleared = _clearedIds.contains(chat.id) ||
             cleanup.categoriesFor(chat.id).contains(StorageCategory.messages);
+        var updated = chat.copyWith(
+          isPinned: pinnedOrder.contains(chat.id),
+          isMuted: chat.isMuted || mutedIds.contains(chat.id),
+        );
         if (cleared) {
-          return chat.copyWith(clearLastMessage: true, unreadCount: 0);
+          updated = updated.copyWith(clearLastMessage: true, unreadCount: 0);
+        } else {
+          final pinState = pinnedMessageStates[chat.id];
+          if (pinState != null && pinState.activeMessageId != null) {
+            final pinAt = pinState.activePinnedAt ??
+                pinState.events
+                    .where((e) => e.messageId == pinState.activeMessageId)
+                    .map((e) => e.pinnedAt)
+                    .lastOrNull;
+            final lastAtUtc = updated.lastMessageAt?.toUtc();
+            final pinAtUtc = pinAt?.toUtc();
+            if (pinAtUtc == null ||
+                lastAtUtc == null ||
+                !lastAtUtc.isAfter(pinAtUtc)) {
+              final rawPinner = (pinState.activePinnedByName ?? '').trim();
+              final pinnerName = rawPinner.isNotEmpty
+                  ? rawPinner
+                  : (myProfileName.isNotEmpty ? myProfileName : 'You');
+              updated = updated.copyWith(
+                lastMessage: '$pinnerName pinned a message',
+                lastMessageAt: pinAt ?? updated.lastMessageAt,
+                clearLastMessageSenderName: true,
+                clearLastMessageAttachment: true,
+              );
+            }
+          }
         }
-        return chat;
-      }).toList();
+        filtered.add(updated);
+      }
+
+      final next = _sortWithPins(filtered, pinnedOrder);
 
       if (_initialLoaded) {
         final incomingChats = next
-            .where((chat) => chat.unreadCount > (_lastUnread[chat.id] ?? 0))
+            .where(
+              (chat) =>
+                  !chat.isMuted && chat.unreadCount > (_lastUnread[chat.id] ?? 0),
+            )
             .toList();
         if (incomingChats.isNotEmpty) {
           final settings = ref.read(settingsProvider);
@@ -253,6 +317,116 @@ class ChatsNotifier extends Notifier<List<Chat>> {
     }
   }
 
+  static List<Chat> _sortWithPins(List<Chat> list, List<String> pinnedOrder) {
+    final pinRank = <String, int>{
+      for (var i = 0; i < pinnedOrder.length; i++) pinnedOrder[i]: i,
+    };
+    final pinned = list.where((c) => c.isPinned).toList()
+      ..sort(
+        (a, b) => (pinRank[a.id] ?? 1 << 20).compareTo(pinRank[b.id] ?? 1 << 20),
+      );
+    final others = list.where((c) => !c.isPinned).toList();
+    return [...pinned, ...others];
+  }
+
+  /// Pins or unpins selected chats, keeping pinned chats at the top.
+  Future<void> setPinnedChats(Set<String> chatIds, bool pinned) async {
+    if (chatIds.isEmpty) {
+      return;
+    }
+    final uid = ref.read(repositoryProvider)?.userId;
+    final currentOrder = List<String>.from(
+      await LocalPreferences.loadPinnedChatIds(userId: uid),
+    );
+    if (pinned) {
+      for (final id in chatIds) {
+        if (!currentOrder.contains(id)) {
+          currentOrder.insert(0, id);
+        }
+      }
+    } else {
+      currentOrder.removeWhere(chatIds.contains);
+    }
+    await LocalPreferences.savePinnedChatIds(currentOrder, userId: uid);
+
+    final source = _all.isNotEmpty ? _all : state;
+    final updated = [
+      for (final chat in source)
+        if (chatIds.contains(chat.id))
+          chat.copyWith(isPinned: pinned)
+        else
+          chat,
+    ];
+    _all = _sortWithPins(updated, currentOrder);
+    state = _all;
+  }
+
+  /// Mutes or unmutes notifications for selected chats.
+  Future<void> setMutedChats(Set<String> chatIds, bool muted) async {
+    if (chatIds.isEmpty) {
+      return;
+    }
+    final repo = ref.read(repositoryProvider);
+    final uid = repo?.userId;
+    final currentMuted = Set<String>.from(
+      await LocalPreferences.loadMutedChatIds(userId: uid),
+    );
+    if (muted) {
+      currentMuted.addAll(chatIds);
+    } else {
+      currentMuted.removeAll(chatIds);
+    }
+    await LocalPreferences.saveMutedChatIds(currentMuted, userId: uid);
+
+    final source = _all.isNotEmpty ? _all : state;
+    _all = [
+      for (final chat in source)
+        if (chatIds.contains(chat.id)) chat.copyWith(isMuted: muted) else chat,
+    ];
+    state = _all;
+
+    if (repo != null && repo.isSignedIn) {
+      for (final id in chatIds) {
+        try {
+          await repo.setChatMuted(id, muted);
+        } catch (_) {}
+      }
+    }
+  }
+
+  /// Clears history and removes selected chats from the chat list until a new
+  /// message arrives.
+  Future<void> deleteChats(Set<String> chatIds) async {
+    if (chatIds.isEmpty) {
+      return;
+    }
+    final repo = ref.read(repositoryProvider);
+    final uid = repo?.userId;
+    final deletedMap = Map<String, DateTime>.from(
+      await LocalPreferences.loadDeletedChatTimestamps(userId: uid),
+    );
+    final now = DateTime.now().toUtc();
+    for (final id in chatIds) {
+      deletedMap[id] = now;
+    }
+    await LocalPreferences.saveDeletedChatTimestamps(deletedMap, userId: uid);
+
+    final pinnedOrder = List<String>.from(
+      await LocalPreferences.loadPinnedChatIds(userId: uid),
+    )..removeWhere(chatIds.contains);
+    await LocalPreferences.savePinnedChatIds(pinnedOrder, userId: uid);
+
+    for (final id in chatIds) {
+      try {
+        await clearChatHistory(id);
+      } catch (_) {}
+    }
+
+    final source = _all.isNotEmpty ? _all : state;
+    _all = source.where((chat) => !chatIds.contains(chat.id)).toList();
+    state = _all;
+  }
+
   /// Immediately updates unread count to 0 when a chat is opened so category
   /// chips update without waiting for a round-trip.
   void markChatReadLocally(String chatId) {
@@ -283,6 +457,34 @@ class ChatsNotifier extends Notifier<List<Chat>> {
       for (final chat in source)
         if (chat.id == chatId)
           chat.copyWith(photoPath: photoPath, clearPhotoPath: clear)
+        else
+          chat,
+    ];
+    state = _all;
+  }
+
+  /// Immediately updates a chat's front preview when a message is pinned, or
+  /// refreshes when unpinned so the latest real message preview returns.
+  void setPinnedMessagePreviewLocally(
+    String chatId, {
+    required String? pinnedByName,
+    DateTime? pinnedAt,
+  }) {
+    if (pinnedByName == null) {
+      unawaited(refresh());
+      return;
+    }
+    final actor = pinnedByName.trim().isNotEmpty ? pinnedByName.trim() : 'You';
+    final source = _all.isNotEmpty ? _all : state;
+    _all = [
+      for (final chat in source)
+        if (chat.id == chatId)
+          chat.copyWith(
+            lastMessage: '$actor pinned a message',
+            lastMessageAt: pinnedAt ?? DateTime.now().toUtc(),
+            clearLastMessageSenderName: true,
+            clearLastMessageAttachment: true,
+          )
         else
           chat,
     ];
@@ -467,13 +669,40 @@ class MessagesNotifier extends FamilyNotifier<List<Message>, String> {
         cleanup.categoriesFor(arg).contains(StorageCategory.messages);
     final hiddenIds = cleanup.hiddenMessagesFor(arg);
 
+    DateTime? cutoffCreatedAt;
+    if (cutoff > 0) {
+      for (final m in _server) {
+        if (!m.isSystemEvent && m.sequence <= cutoff && m.createdAt != null) {
+          if (cutoffCreatedAt == null ||
+              m.createdAt!.isAfter(cutoffCreatedAt)) {
+            cutoffCreatedAt = m.createdAt;
+          }
+        }
+      }
+    }
+
     final visibleServer = hideMessages
-        ? const <Message>[]
+        ? _server
+            .where(
+              (m) =>
+                  m.eventType == 'phone_number_changed' &&
+                  !hiddenIds.contains(m.id) &&
+                  (cutoff == 0 ||
+                      m.createdAt == null ||
+                      cutoffCreatedAt == null ||
+                      m.createdAt!.isAfter(cutoffCreatedAt)),
+            )
+            .toList()
         : _server
             .where(
               (m) =>
-                  (m.sequence > cutoff || (cutoff == 0 && m.isSystemEvent)) &&
-                  !hiddenIds.contains(m.id),
+                  !hiddenIds.contains(m.id) &&
+                  (m.sequence > cutoff ||
+                      (cutoff == 0 && m.isSystemEvent) ||
+                      (m.eventType == 'phone_number_changed' &&
+                          (m.createdAt == null ||
+                              cutoffCreatedAt == null ||
+                              m.createdAt!.isAfter(cutoffCreatedAt)))),
             )
             .toList();
 

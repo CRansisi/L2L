@@ -19,6 +19,7 @@ import '../../providers/profile_provider.dart';
 import '../../providers/storage_provider.dart';
 import '../../shared/widgets/app_avatar.dart';
 import '../../shared/widgets/empty_state.dart';
+import '../settings/profile_photo_picker.dart';
 import 'photo_viewer_screen.dart';
 
 /// Direct chat Contact Info screen:
@@ -27,9 +28,14 @@ import 'photo_viewer_screen.dart';
 /// - Groups in common list
 /// - Clear chat history & Block / Unblock contact
 class ContactInfoScreen extends ConsumerStatefulWidget {
-  const ContactInfoScreen({required this.chatId, super.key});
+  const ContactInfoScreen({
+    required this.chatId,
+    this.showMessageButton = false,
+    super.key,
+  });
 
   final String chatId;
+  final bool showMessageButton;
 
   @override
   ConsumerState<ContactInfoScreen> createState() => _ContactInfoScreenState();
@@ -43,6 +49,8 @@ class _ContactInfoScreenState extends ConsumerState<ContactInfoScreen> {
   bool _loading = true;
   bool _busy = false;
   String? _loadError;
+  bool _hasAvatarOverride = false;
+  String? _localAvatarUrl;
 
   @override
   void initState() {
@@ -413,61 +421,66 @@ class _ContactInfoScreenState extends ConsumerState<ContactInfoScreen> {
     await _load();
   }
 
-  void _previewImage(String? imageUrl, String title) {
-    final provider = AppAvatar.imageProviderFor(imageUrl);
-    if (provider == null) {
+  Future<void> _updateContactAvatar(String? avatarUrl) async {
+    final normalized =
+        (avatarUrl ?? '').trim().isEmpty ? null : avatarUrl!.trim();
+    setState(() {
+      _hasAvatarOverride = true;
+      _localAvatarUrl = normalized;
+    });
+    ref
+        .read(chatsProvider.notifier)
+        .setChatAvatarLocally(widget.chatId, normalized);
+
+    final repo = ref.read(repositoryProvider);
+    final contactUserId = _info?.userId;
+    if (repo == null || !repo.isSignedIn || contactUserId == null || _busy) {
       return;
     }
-    showDialog<void>(
-      context: context,
-      builder: (dialogContext) => Dialog(
-        backgroundColor: Colors.black,
-        insetPadding: const EdgeInsets.all(16),
-        child: Stack(
-          children: [
-            InteractiveViewer(
-              child: Center(
-                child: Image(
-                  image: provider,
-                  fit: BoxFit.contain,
-                  errorBuilder: (_, _, _) => const Padding(
-                    padding: EdgeInsets.all(24),
-                    child: Icon(
-                      Icons.broken_image_outlined,
-                      color: Colors.white70,
-                      size: 48,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            Positioned(
-              top: 8,
-              right: 8,
-              child: IconButton(
-                tooltip: AppStrings.cancel,
-                onPressed: () => Navigator.pop(dialogContext),
-                icon: const Icon(Icons.close, color: Colors.white),
-                style: IconButton.styleFrom(
-                  backgroundColor: Colors.black54,
-                ),
-              ),
-            ),
-            if (title.isNotEmpty)
-              Positioned(
-                left: 16,
-                right: 56,
-                bottom: 12,
-                child: Text(
-                  title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: Colors.white70, fontSize: 13),
-                ),
-              ),
-          ],
-        ),
-      ),
+    setState(() => _busy = true);
+    try {
+      await repo.saveContactAvatarOverride(
+        contactUserId: contactUserId,
+        avatarUrl: normalized,
+      );
+      await Future.wait([
+        ref.read(chatsProvider.notifier).refresh(),
+        ref.read(contactsProvider.notifier).refresh(),
+      ]);
+      await _load();
+    } catch (_) {
+      _showSnack(AppStrings.actionFailed);
+    } finally {
+      if (mounted) {
+        setState(() => _busy = false);
+      }
+    }
+  }
+
+  void _showContactPhotoOptions(String contactName, String? currentAvatar) {
+    final hasPhoto = currentAvatar != null && currentAvatar.trim().isNotEmpty;
+    showProfilePhotoOptionsSheet(
+      context,
+      onViewPhoto: hasPhoto
+          ? () => viewProfilePhoto(
+                context,
+                title: contactName,
+                photoUrl: currentAvatar,
+              )
+          : null,
+      onCamera: () async {
+        final cropped = await pickAndCropProfilePhotoFromCamera(context);
+        if (cropped != null && mounted) {
+          await _updateContactAvatar(cropped);
+        }
+      },
+      onGallery: () async {
+        final cropped = await pickAndCropProfilePhotoFromGallery(context);
+        if (cropped != null && mounted) {
+          await _updateContactAvatar(cropped);
+        }
+      },
+      onDelete: () => _updateContactAvatar(null),
     );
   }
 
@@ -480,7 +493,9 @@ class _ContactInfoScreenState extends ConsumerState<ContactInfoScreen> {
     final displayName = info?.name.isNotEmpty == true
         ? info!.name
         : (chatFallback?.name ?? AppStrings.contactInfo);
-    final displayAvatar = info?.avatarUrl ?? chatFallback?.photoPath;
+    final displayAvatar = _hasAvatarOverride
+        ? _localAvatarUrl
+        : (info?.avatarUrl ?? chatFallback?.photoPath);
     final rawPhone = info?.phone?.trim() ?? '';
     final formattedPhone = rawPhone.isEmpty
         ? ''
@@ -500,7 +515,7 @@ class _ContactInfoScreenState extends ConsumerState<ContactInfoScreen> {
     final storageBytes = _storageInfo?.totalBytes ?? 0;
 
     return Scaffold(
-      backgroundColor: AppColors.mainSurface,
+      backgroundColor: AppColors.chatBackground,
       appBar: AppBar(
         title: const Text(AppStrings.contactInfo),
         actions: [
@@ -554,11 +569,31 @@ class _ContactInfoScreenState extends ConsumerState<ContactInfoScreen> {
                             name: displayName,
                             phone: displayPhone,
                             avatarUrl: displayAvatar,
-                            onAvatarTap: displayAvatar != null &&
-                                    displayAvatar.trim().isNotEmpty
-                                ? () => _previewImage(displayAvatar, displayName)
-                                : null,
+                            onAvatarTap: _busy
+                                ? null
+                                : () => _showContactPhotoOptions(
+                                      displayName,
+                                      displayAvatar,
+                                    ),
                           ),
+                          if (widget.showMessageButton) ...[
+                            const SizedBox(height: 12),
+                            Center(
+                              child: MouseRegion(
+                                cursor: SystemMouseCursors.click,
+                                child: FilledButton.icon(
+                                  onPressed: () => context.push(
+                                    RouteNames.chat.replaceFirst(
+                                      ':id',
+                                      Uri.encodeComponent(widget.chatId),
+                                    ),
+                                  ),
+                                  icon: const Icon(Icons.chat_outlined, size: 18),
+                                  label: const Text('Message'),
+                                ),
+                              ),
+                            ),
+                          ],
                           const SizedBox(height: 16),
                           _PersonalLanguageCard(
                             selectedLabel: effectiveLanguageLabel,
@@ -631,23 +666,79 @@ class _ProfileCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
-        color: AppColors.secondarySurface,
-        borderRadius: BorderRadius.circular(18),
+        gradient: const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            AppColors.secondarySurface,
+            AppColors.mainSurface,
+          ],
+        ),
+        borderRadius: BorderRadius.circular(20),
         border: Border.all(color: AppColors.border),
+        boxShadow: [
+          BoxShadow(
+            color: AppColors.primary.withValues(alpha: 0.06),
+            blurRadius: 14,
+            offset: const Offset(0, 4),
+          ),
+        ],
       ),
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
       child: Column(
         children: [
-          GestureDetector(
-            onTap: onAvatarTap,
-            child: AppAvatar(
-              name: name,
-              photoPath: avatarUrl,
-              radius: 44,
+          MouseRegion(
+            cursor: onAvatarTap != null
+                ? SystemMouseCursors.click
+                : SystemMouseCursors.basic,
+            child: GestureDetector(
+              onTap: onAvatarTap,
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(2.5),
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: AppColors.mainSurface,
+                      border: Border.all(
+                        color: AppColors.primary.withValues(alpha: 0.25),
+                        width: 2,
+                      ),
+                    ),
+                    child: AppAvatar(
+                      name: name,
+                      photoPath: avatarUrl,
+                      radius: 36,
+                    ),
+                  ),
+                  Positioned(
+                    right: -2,
+                    bottom: -2,
+                    child: Container(
+                      width: 28,
+                      height: 28,
+                      decoration: BoxDecoration(
+                        color: AppColors.primary,
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: AppColors.mainSurface,
+                          width: 2,
+                        ),
+                      ),
+                      child: const Icon(
+                        Icons.camera_alt,
+                        size: 14,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
           Text(
             name,
             style: Theme.of(context).textTheme.headlineSmall?.copyWith(
@@ -997,7 +1088,7 @@ class _ContactActionsCard extends StatelessWidget {
             ),
           ListTile(
             leading: const Icon(
-              Icons.delete_sweep_outlined,
+              Icons.remove_circle_outline,
               color: AppColors.error,
             ),
             title: const Text(

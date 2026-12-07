@@ -7,9 +7,15 @@ class Chat {
     this.lastMessageAt,
     this.otherUserId,
     this.otherUserPhone,
+    this.lastMessageSenderId,
+    this.lastMessageSenderName,
+    this.lastMessageAttachmentMimeType,
+    this.lastMessageAttachmentFileName,
     this.unreadCount = 0,
     this.isFavourite = false,
     this.isGroup = false,
+    this.isPinned = false,
+    this.isMuted = false,
   });
 
   final String id;
@@ -19,9 +25,15 @@ class Chat {
   final DateTime? lastMessageAt;
   final String? otherUserId;
   final String? otherUserPhone;
+  final String? lastMessageSenderId;
+  final String? lastMessageSenderName;
+  final String? lastMessageAttachmentMimeType;
+  final String? lastMessageAttachmentFileName;
   final int unreadCount;
   final bool isFavourite;
   final bool isGroup;
+  final bool isPinned;
+  final bool isMuted;
 
   Chat copyWith({
     String? name,
@@ -33,9 +45,17 @@ class Chat {
     bool clearLastMessageAt = false,
     String? otherUserId,
     String? otherUserPhone,
+    String? lastMessageSenderId,
+    String? lastMessageSenderName,
+    bool clearLastMessageSenderName = false,
+    String? lastMessageAttachmentMimeType,
+    String? lastMessageAttachmentFileName,
+    bool clearLastMessageAttachment = false,
     int? unreadCount,
     bool? isFavourite,
     bool? isGroup,
+    bool? isPinned,
+    bool? isMuted,
   }) {
     return Chat(
       id: id,
@@ -46,9 +66,23 @@ class Chat {
           clearLastMessageAt ? null : (lastMessageAt ?? this.lastMessageAt),
       otherUserId: otherUserId ?? this.otherUserId,
       otherUserPhone: otherUserPhone ?? this.otherUserPhone,
+      lastMessageSenderId: lastMessageSenderId ?? this.lastMessageSenderId,
+      lastMessageSenderName: clearLastMessageSenderName
+          ? null
+          : (lastMessageSenderName ?? this.lastMessageSenderName),
+      lastMessageAttachmentMimeType: clearLastMessageAttachment
+          ? null
+          : (lastMessageAttachmentMimeType ??
+              this.lastMessageAttachmentMimeType),
+      lastMessageAttachmentFileName: clearLastMessageAttachment
+          ? null
+          : (lastMessageAttachmentFileName ??
+              this.lastMessageAttachmentFileName),
       unreadCount: unreadCount ?? this.unreadCount,
       isFavourite: isFavourite ?? this.isFavourite,
       isGroup: isGroup ?? this.isGroup,
+      isPinned: isPinned ?? this.isPinned,
+      isMuted: isMuted ?? this.isMuted,
     );
   }
 }

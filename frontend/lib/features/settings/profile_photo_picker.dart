@@ -8,6 +8,7 @@ import 'package:permission_handler/permission_handler.dart';
 
 import '../../core/constants/app_strings.dart';
 import '../../core/theme/app_colors.dart';
+import '../../shared/widgets/app_avatar.dart';
 import 'camera_capture_screen.dart';
 import 'profile_image_crop_screen.dart';
 
@@ -18,6 +19,7 @@ Future<void> showProfilePhotoOptionsSheet(
   required VoidCallback onCamera,
   required VoidCallback onGallery,
   required VoidCallback onDelete,
+  VoidCallback? onViewPhoto,
 }) {
   return showModalBottomSheet<void>(
     context: context,
@@ -38,6 +40,18 @@ Future<void> showProfilePhotoOptionsSheet(
             ),
           ),
           const SizedBox(height: 8),
+          if (onViewPhoto != null)
+            ListTile(
+              leading: const Icon(
+                Icons.visibility_outlined,
+                color: AppColors.primary,
+              ),
+              title: const Text('View photo'),
+              onTap: () {
+                Navigator.pop(sheetContext);
+                onViewPhoto();
+              },
+            ),
           ListTile(
             leading: const Icon(
               Icons.camera_alt_outlined,
@@ -170,5 +184,66 @@ Future<String?> pickAndCropProfilePhotoFromGallery(
       );
     }
     return null;
+  }
+}
+
+/// Displays a full-screen zoomable preview of a profile or group photo.
+Future<void> viewProfilePhoto(
+  BuildContext context, {
+  required String title,
+  required String photoUrl,
+}) {
+  return Navigator.of(context).push<void>(
+    MaterialPageRoute<void>(
+      builder: (_) => _ProfilePhotoViewScreen(title: title, photoUrl: photoUrl),
+    ),
+  );
+}
+
+class _ProfilePhotoViewScreen extends StatelessWidget {
+  const _ProfilePhotoViewScreen({
+    required this.title,
+    required this.photoUrl,
+  });
+
+  final String title;
+  final String photoUrl;
+
+  @override
+  Widget build(BuildContext context) {
+    final provider = AppAvatar.imageProviderFor(photoUrl);
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        backgroundColor: Colors.black,
+        foregroundColor: Colors.white,
+        title: Text(
+          title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+      ),
+      body: Center(
+        child: provider == null
+            ? const Icon(
+                Icons.broken_image_outlined,
+                color: Colors.white54,
+                size: 56,
+              )
+            : InteractiveViewer(
+                minScale: 0.8,
+                maxScale: 4,
+                child: Image(
+                  image: provider,
+                  fit: BoxFit.contain,
+                  errorBuilder: (_, _, _) => const Icon(
+                    Icons.broken_image_outlined,
+                    color: Colors.white54,
+                    size: 56,
+                  ),
+                ),
+              ),
+      ),
+    );
   }
 }

@@ -144,6 +144,9 @@ abstract final class AppStrings {
   static const translatedFrom = 'Translated from {language}';
   static const originalLabel = 'Original ({language})';
   static const messagesShownIn = 'Messages are shown in {language} automatically.';
+  static const chatPrivacyReminderTitle = 'Privacy reminder';
+  static const chatPrivacyReminder =
+      'This app is for general communication only. Please don’t share sensitive or confidential information.';
   static const messageHint = 'Message';
   static const comingSoon = 'Coming soon';
   static const translationHistory = 'Translation history';

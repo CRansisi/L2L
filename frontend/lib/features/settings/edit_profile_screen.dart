@@ -130,8 +130,18 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
   }
 
   void _showPhotoOptions() {
+    final currentPhoto = (_photoPath ?? '').trim();
     showProfilePhotoOptionsSheet(
       context,
+      onViewPhoto: currentPhoto.isNotEmpty
+          ? () => viewProfilePhoto(
+                context,
+                title: _nameController.text.trim().isEmpty
+                    ? AppStrings.editProfile
+                    : _nameController.text.trim(),
+                photoUrl: currentPhoto,
+              )
+          : null,
       onCamera: _openCamera,
       onGallery: _pickFromGallery,
       onDelete: _deletePhoto,

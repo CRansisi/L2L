@@ -14,6 +14,7 @@ import '../../core/theme/app_colors.dart';
 import '../../core/utils/document_service.dart';
 import '../../core/utils/local_preferences.dart';
 import '../../core/utils/notification_feedback_service.dart';
+import '../../core/utils/phone_countries.dart';
 import '../../core/utils/system_notification_service.dart';
 import '../../data/l2l_repository.dart';
 import '../../models/message.dart';
@@ -30,6 +31,7 @@ import '../../shared/widgets/empty_state.dart';
 import '../settings/camera_capture_screen.dart';
 import 'chat_app_bar.dart';
 import 'forward_target_sheet.dart';
+import 'mention_text.dart';
 import 'message_bubble.dart';
 import 'message_composer.dart';
 import 'photo_send_preview_screen.dart';
@@ -51,6 +53,7 @@ class ChatScreen extends ConsumerStatefulWidget {
 
 class _ChatScreenState extends ConsumerState<ChatScreen> {
   final _scrollController = ScrollController();
+  bool _showScrollToBottom = false;
   final _picker = ImagePicker();
   Message? _replyTo;
   bool _isActiveMember = true;
@@ -61,13 +64,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   final Map<String, GlobalKey> _messageKeys = <String, GlobalKey>{};
   Set<String> _starredIds = <String>{};
   String? _pinnedMessageId;
-  List<({String messageId, DateTime? pinnedAt})> _pinEvents = const [];
+  List<ChatPinEvent> _pinEvents = const [];
+  bool _pinSaveInFlight = false;
   String? _highlightedMessageId;
   bool _selectionBusy = false;
 
   @override
   void initState() {
     super.initState();
+    _scrollController.addListener(_onScroll);
     SystemNotificationService.instance.activeChatId = widget.chatId;
     SystemNotificationService.instance.clearChatNotification(widget.chatId);
     _syncConversationState();
@@ -75,13 +80,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     Future.microtask(() {
       if (mounted) {
         ref.read(chatsProvider.notifier).markChatReadLocally(widget.chatId);
+        ref.read(messagesProvider(widget.chatId).notifier).reload();
       }
     });
   }
 
   Future<void> _loadLocalMessageStates() async {
     final starred = await LocalPreferences.loadStarredIds();
-    final userId = ref.read(sessionUserIdProvider).valueOrNull;
+    final userId = ref.read(repositoryProvider)?.userId ??
+        ref.read(sessionUserIdProvider).valueOrNull;
     final pinned = await LocalPreferences.loadPinnedChatStates(userId: userId);
     if (mounted) {
       setState(() {
@@ -98,8 +105,101 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     if (SystemNotificationService.instance.activeChatId == widget.chatId) {
       SystemNotificationService.instance.activeChatId = null;
     }
+    _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
     super.dispose();
+  }
+
+  void _onScroll() {
+    if (!_scrollController.hasClients) return;
+    final show = _scrollController.offset > 160;
+    if (show != _showScrollToBottom) {
+      setState(() => _showScrollToBottom = show);
+    }
+  }
+
+  Future<void> _openSenderInfo(Message message) async {
+    final userId = message.senderId;
+    if (userId == null) return;
+    final chats = ref.read(chatsProvider);
+    final existingDirect = chats.where(
+      (c) => !c.isGroup && message.senderName != null && c.name == message.senderName,
+    );
+    if (existingDirect.isNotEmpty) {
+      await context.push(
+        '${RouteNames.contactInfo.replaceFirst(':id', Uri.encodeComponent(existingDirect.first.id))}?fromGroup=1',
+      );
+      return;
+    }
+    if (!mounted) return;
+    final name = (message.senderName?.trim().isNotEmpty ?? false)
+        ? message.senderName!.trim()
+        : (message.senderPhone ?? 'Member');
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (_) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              CircleAvatar(
+                radius: 36,
+                backgroundColor: AppColors.secondarySurface,
+                child: Text(
+                  name.isNotEmpty ? name[0].toUpperCase() : '?',
+                  style: const TextStyle(
+                    fontSize: 28,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.primary,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                name,
+                style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              if (message.senderPhone?.isNotEmpty ?? false) ...[
+                const SizedBox(height: 4),
+                Text(
+                  message.senderPhone!,
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+              ],
+              const SizedBox(height: 16),
+              MouseRegion(
+                cursor: SystemMouseCursors.click,
+                child: FilledButton.icon(
+                  onPressed: () async {
+                    Navigator.pop(context);
+                    final repo = ref.read(repositoryProvider);
+                    if (repo == null) return;
+                    try {
+                      final directChatId = await repo.createDirect(userId);
+                      if (!mounted) return;
+                      await context.push(
+                        RouteNames.chat.replaceFirst(
+                          ':id',
+                          Uri.encodeComponent(directChatId),
+                        ),
+                      );
+                    } catch (_) {}
+                  },
+                  icon: const Icon(Icons.chat_outlined, size: 18),
+                  label: const Text('Message'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   void _scrollToLatest() {
@@ -124,6 +224,25 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         repo.conversationDetails(widget.chatId),
         repo.getDirectBlockStatus(widget.chatId),
       ]);
+      ChatPinState? remotePinState;
+      var hasRemotePinResult = false;
+      if (!_pinSaveInFlight) {
+        try {
+          final remoteMap = await repo.fetchPinnedMessageStates(
+            conversationId: widget.chatId,
+          );
+          hasRemotePinResult = true;
+          remotePinState = remoteMap[widget.chatId];
+          if (remotePinState != null) {
+            final uid = repo.userId;
+            final cached = await LocalPreferences.loadPinnedChatStates(
+              userId: uid,
+            );
+            cached[widget.chatId] = remotePinState;
+            await LocalPreferences.savePinnedChatStates(cached, userId: uid);
+          }
+        } catch (_) {}
+      }
       if (!mounted) {
         return;
       }
@@ -136,6 +255,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         _blockStatus = blockStatus;
         if (!_isActiveMember || _blockStatus.isBlocked) {
           _replyTo = null;
+        }
+        if (hasRemotePinResult && !_pinSaveInFlight && remotePinState != null) {
+          _pinnedMessageId = remotePinState.activeMessageId;
+          _pinEvents = remotePinState.events;
         }
       });
     } catch (_) {
@@ -394,6 +517,209 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     }
   }
 
+  Future<void> _handlePhoneNumberChangedTap(Message message) async {
+    final actorId = (message.eventActorId ?? '').trim();
+    if (actorId.isEmpty) {
+      return;
+    }
+    final rawMetaName = message.eventMetadata['actor_name'];
+    final fallbackName = (message.eventActorName ?? '').trim().isNotEmpty
+        ? message.eventActorName!.trim()
+        : (rawMetaName is String && rawMetaName.trim().isNotEmpty
+            ? rawMetaName.trim()
+            : '');
+    final newPhone = ((message.eventMetadata['new_phone'] as String?) ?? '')
+        .trim();
+    final formattedNewPhone =
+        newPhone.isNotEmpty ? PhoneCountries.formatDisplay(newPhone) : '';
+
+    final repo = ref.read(repositoryProvider);
+    ({String name, String phone})? override;
+    try {
+      override = await repo?.getSavedContactOverride(actorId);
+    } catch (_) {
+      override = null;
+    }
+    if (!mounted) {
+      return;
+    }
+
+    final contacts = ref.read(contactsProvider);
+    final contact = contacts.where((c) => c.id == actorId).firstOrNull;
+    final chats = ref.read(chatsProvider);
+    final existingDirect = chats
+        .where((c) => !c.isGroup && c.otherUserId == actorId)
+        .firstOrNull;
+
+    final displayName = (override != null && override.name.trim().isNotEmpty)
+        ? override.name.trim()
+        : ((contact != null && contact.name.trim().isNotEmpty)
+            ? contact.name.trim()
+            : (existingDirect?.name.trim().isNotEmpty == true
+                ? existingDirect!.name.trim()
+                : (fallbackName.isNotEmpty
+                    ? fallbackName
+                    : (formattedNewPhone.isNotEmpty
+                        ? formattedNewPhone
+                        : 'Contact'))));
+
+    final isSavedContact =
+        override != null &&
+        (override.name.trim().isNotEmpty || override.phone.trim().isNotEmpty);
+    final savedPhoneE164 = override != null && override.phone.trim().isNotEmpty
+        ? PhoneCountries.toE164(override.phone)
+        : '';
+    final newPhoneE164 = newPhone.isNotEmpty ? PhoneCountries.toE164(newPhone) : '';
+    final alreadyAdded = isSavedContact &&
+        (newPhoneE164.isEmpty || savedPhoneE164 == newPhoneE164);
+
+    final dialogPrompt = alreadyAdded
+        ? '$displayName is already added'
+        : formattedNewPhone.isNotEmpty
+            ? '$displayName changed their phone number to $formattedNewPhone.'
+            : '$displayName changed their phone number to a new number.';
+
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+        contentPadding: const EdgeInsets.fromLTRB(24, 22, 24, 8),
+        actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+        content: Text(
+          dialogPrompt,
+          style: Theme.of(dialogContext).textTheme.bodyMedium?.copyWith(
+                color: AppColors.textSecondary,
+                height: 1.4,
+              ),
+        ),
+        actions: [
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('Got it'),
+              ),
+              if (!alreadyAdded && newPhone.isNotEmpty && repo != null)
+                TextButton(
+                  onPressed: () async {
+                    Navigator.pop(dialogContext);
+                    await _saveChangedPhoneContact(
+                      actorId: actorId,
+                      initialName: displayName,
+                      newPhone: newPhone,
+                      formattedNewPhone: formattedNewPhone,
+                      isUpdate: isSavedContact,
+                    );
+                  },
+                  child: Text(
+                    isSavedContact ? 'Update contact' : 'Add to contacts',
+                  ),
+                ),
+              TextButton(
+                onPressed: () async {
+                  Navigator.pop(dialogContext);
+                  var targetChatId = existingDirect?.id;
+                  if (targetChatId == null && repo != null) {
+                    try {
+                      targetChatId = await repo.createDirect(actorId);
+                      await ref.read(chatsProvider.notifier).refresh();
+                    } catch (_) {}
+                  }
+                  if (!mounted) {
+                    return;
+                  }
+                  if (targetChatId != null && targetChatId != widget.chatId) {
+                    context.push('/chat/${Uri.encodeComponent(targetChatId)}');
+                  } else {
+                    await _syncConversationState();
+                    await ref.read(chatsProvider.notifier).refresh();
+                    await ref
+                        .read(messagesProvider(widget.chatId).notifier)
+                        .reload();
+                    _scrollToLatest();
+                    if (mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            formattedNewPhone.isNotEmpty
+                                ? 'Messaging $displayName ($formattedNewPhone)'
+                                : 'Ready to message $displayName',
+                          ),
+                        ),
+                      );
+                    }
+                  }
+                },
+                child: Text(
+                  'Message new number',
+                  style: TextStyle(
+                    color: AppColors.primaryDeep,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _saveChangedPhoneContact({
+    required String actorId,
+    required String initialName,
+    required String newPhone,
+    required String formattedNewPhone,
+    required bool isUpdate,
+  }) async {
+    final repo = ref.read(repositoryProvider);
+    if (repo == null) {
+      return;
+    }
+    String? chosenName = initialName;
+    if (!isUpdate) {
+      chosenName = await showDialog<String>(
+        context: context,
+        builder: (_) => _AddPhoneContactDialog(
+          initialName: initialName,
+          formattedPhone: formattedNewPhone,
+        ),
+      );
+    }
+    if (chosenName == null || chosenName.trim().isEmpty || !mounted) {
+      return;
+    }
+    try {
+      await repo.saveContactOverride(
+        contactUserId: actorId,
+        name: chosenName.trim(),
+        phone: newPhone,
+      );
+      await ref.read(contactsProvider.notifier).refresh();
+      await ref.read(chatsProvider.notifier).refresh();
+      await _syncConversationState();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              isUpdate
+                  ? 'Updated ${chosenName.trim()} to $formattedNewPhone.'
+                  : 'Added ${chosenName.trim()} ($formattedNewPhone) to contacts.',
+            ),
+          ),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text(AppStrings.actionFailed)),
+        );
+      }
+    }
+  }
+
   Future<void> _shareContactAttachment() async {
     var contacts = ref.read(contactsProvider);
     if (contacts.isEmpty) {
@@ -611,8 +937,31 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       );
     }
     if (unpin) {
-      final userId = ref.read(sessionUserIdProvider).valueOrNull;
-      await LocalPreferences.savePinnedMessage(widget.chatId, null, userId: userId);
+      final repo = ref.read(repositoryProvider);
+      final userId = repo?.userId ??
+          ref.read(sessionUserIdProvider).valueOrNull;
+      _pinSaveInFlight = true;
+      try {
+        await LocalPreferences.savePinnedMessage(
+          widget.chatId,
+          null,
+          userId: userId,
+        );
+        if (repo != null && repo.isSignedIn) {
+          try {
+            await repo.savePinnedMessageState(
+              conversationId: widget.chatId,
+              messageId: null,
+            );
+          } catch (_) {}
+        }
+      } finally {
+        _pinSaveInFlight = false;
+      }
+      ref.read(chatsProvider.notifier).setPinnedMessagePreviewLocally(
+            widget.chatId,
+            pinnedByName: null,
+          );
     }
     ref.invalidate(storageProvider);
     if (mounted) {
@@ -710,22 +1059,67 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   Future<void> _togglePinMessage(Message message) async {
     final nextId = _pinnedMessageId == message.id ? null : message.id;
-    final nextAt = nextId == null ? null : DateTime.now().toUtc();
-    final userId = ref.read(sessionUserIdProvider).valueOrNull;
-    await LocalPreferences.savePinnedMessage(
-      widget.chatId,
-      nextId,
-      pinnedAt: nextAt,
-      userId: userId,
-    );
+    final nextAt = DateTime.now().toUtc();
+    final repo = ref.read(repositoryProvider);
+    final userId = repo?.userId ??
+        ref.read(sessionUserIdProvider).valueOrNull;
+    final myName = (ref.read(profileProvider)?.name ?? '').trim();
+    final pinnerName = nextId == null
+        ? null
+        : (myName.isNotEmpty ? myName : 'You');
+
+    _pinSaveInFlight = true;
     if (mounted) {
       setState(() {
         _pinnedMessageId = nextId;
         if (nextId != null) {
-          _pinEvents = [..._pinEvents, (messageId: nextId, pinnedAt: nextAt)];
+          _pinEvents = [
+            ..._pinEvents,
+            (
+              messageId: nextId,
+              pinnedAt: nextAt,
+              pinnedById: userId,
+              pinnedByName: pinnerName,
+            ),
+          ];
         }
         _selectedIds.clear();
       });
+    }
+    if (nextId != null) {
+      ref.read(chatsProvider.notifier).setPinnedMessagePreviewLocally(
+            widget.chatId,
+            pinnedByName: pinnerName,
+            pinnedAt: nextAt,
+          );
+    }
+    try {
+      await LocalPreferences.savePinnedMessage(
+        widget.chatId,
+        nextId,
+        pinnedAt: nextId == null ? null : nextAt,
+        pinnedById: userId,
+        pinnedByName: pinnerName,
+        userId: userId,
+      );
+      if (repo != null && repo.isSignedIn) {
+        try {
+          await repo.savePinnedMessageState(
+            conversationId: widget.chatId,
+            messageId: nextId,
+            pinnedAt: nextAt,
+            pinnedByName: pinnerName,
+          );
+        } catch (_) {}
+      }
+    } finally {
+      _pinSaveInFlight = false;
+    }
+    if (nextId == null) {
+      ref.read(chatsProvider.notifier).setPinnedMessagePreviewLocally(
+            widget.chatId,
+            pinnedByName: null,
+          );
     }
   }
 
@@ -1152,12 +1546,40 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final isGroup = chat?.isGroup ?? _details?.isGroup ?? false;
     final chatName = chat?.name ?? _details?.name ?? '';
     final chatPhoto = chat?.photoPath ?? _details?.avatarUrl;
-    final currentUserId = ref.watch(sessionUserIdProvider).valueOrNull;
+    final currentUserId = ref.watch(sessionUserIdProvider).valueOrNull ??
+        ref.watch(repositoryProvider)?.userId;
     final groupMembers =
         isGroup
             ? (ref.watch(groupMembersProvider(widget.chatId)).valueOrNull ??
                 const <GroupMember>[])
             : const <GroupMember>[];
+    final mentionNames = isGroup
+        ? <String>[
+            if ((profile?.name ?? '').trim().isNotEmpty) profile!.name.trim(),
+            for (final m in groupMembers)
+              if (m.name.trim().isNotEmpty) m.name.trim(),
+          ]
+        : const <String>[];
+    final mentionCandidates = isGroup
+        ? <MentionCandidate>[
+            const MentionCandidate(
+              id: '__all__',
+              name: 'all',
+              subtitle: 'Mention all members in this chat',
+              isAll: true,
+            ),
+            for (final m in groupMembers)
+              if (m.userId != currentUserId && m.name.trim().isNotEmpty)
+                MentionCandidate(
+                  id: m.userId,
+                  name: m.name.trim(),
+                  subtitle: (m.phone ?? '').trim().isNotEmpty
+                      ? PhoneCountries.formatDisplay(m.phone!)
+                      : AppLanguages.byCode(m.preferredLanguage)?.nativeName,
+                  photoPath: m.avatarUrl,
+                ),
+          ]
+        : const <MentionCandidate>[];
     final headerSubtitle =
         isGroup
             ? _buildGroupHeaderSubtitle(
@@ -1184,7 +1606,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             : messages
                 .where((m) => m.id == _pinnedMessageId && !m.isDeleted)
                 .firstOrNull;
-    final pinPillsAfterIndex = <int, List<String>>{};
+    final pinPillsAfterIndex = <int, List<ChatPinEvent>>{};
     if (messages.isNotEmpty) {
       for (final event in _pinEvents) {
         if (!visibleIds.contains(event.messageId)) {
@@ -1207,8 +1629,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         }
         if (afterIdx >= 0) {
           pinPillsAfterIndex
-              .putIfAbsent(afterIdx, () => <String>[])
-              .add(event.messageId);
+              .putIfAbsent(afterIdx, () => <ChatPinEvent>[])
+              .add(event);
         }
       }
     }
@@ -1217,6 +1639,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       chatMembershipTickProvider(widget.chatId),
       (_, _) => _syncConversationState(),
     );
+
+    final hasChatMessages = messages.any((m) => !m.isSystemEvent) ||
+        (chat?.lastMessageAt != null &&
+            (chat?.lastMessage ?? '').trim().isNotEmpty);
 
     return PopScope(
       canPop: !inSelectionMode,
@@ -1248,6 +1674,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                     );
                     await _syncConversationState();
                     await _loadLocalMessageStates();
+                    await ref
+                        .read(messagesProvider(widget.chatId).notifier)
+                        .reload();
                   },
                 ),
         body: Column(
@@ -1311,16 +1740,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                           message: AppStrings.noMessages,
                           icon: Icons.chat_bubble_outline,
                         ))
-                  : ListView.builder(
-                      reverse: true,
-                      controller: _scrollController,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 10,
-                      ),
-                      itemCount:
-                          headerCount + messages.length + (isTyping ? 1 : 0),
-                      itemBuilder: (context, index) {
+                  : Stack(
+                      children: [
+                        ListView.builder(
+                          reverse: true,
+                          controller: _scrollController,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 10,
+                          ),
+                          itemCount:
+                              headerCount + messages.length + (isTyping ? 1 : 0),
+                          itemBuilder: (context, index) {
                         var cursor = index;
 
                         if (isTyping) {
@@ -1371,12 +1802,23 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                         final Widget bubble;
 
                         if (message.isSystemEvent) {
-                          bubble = SystemEventBubble(
-                            key: ValueKey('event:${message.id}'),
-                            message: message,
-                            currentUserId: currentUserId,
-                            compactMode: settings.compactMode,
-                          );
+                          if (message.eventType == 'phone_number_changed' &&
+                              message.eventActorId != null &&
+                              message.eventActorId == currentUserId) {
+                            bubble = const SizedBox.shrink();
+                          } else {
+                            bubble = SystemEventBubble(
+                              key: ValueKey('event:${message.id}'),
+                              message: message,
+                              currentUserId: currentUserId,
+                              compactMode: settings.compactMode,
+                              onTap: message.eventType == 'phone_number_changed' &&
+                                      message.eventActorId != null &&
+                                      message.eventActorId != currentUserId
+                                  ? () => _handlePhoneNumberChangedTap(message)
+                                  : null,
+                            );
+                          }
                         } else {
                           final messageKey = _messageKeys.putIfAbsent(
                             message.id,
@@ -1404,6 +1846,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                             isPinned: _pinnedMessageId == message.id,
                             isHighlighted:
                                 _highlightedMessageId == message.id,
+                            mentionNames: mentionNames,
+                            currentUserName: profile?.name,
                             onTap: () => _toggleSelect(message),
                             onLongPress: () => _toggleSelect(message),
                             onReplyTap: message.replyToId == null
@@ -1435,6 +1879,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                                       },
                             onRetrySend: () =>
                                 notifier.retrySend(message.id),
+                            onTapSender: (isGroup &&
+                                    !message.isOutgoing &&
+                                    message.senderId != null)
+                                ? () => _openSenderInfo(message)
+                                : null,
                             onOpenPhoto: message.attachmentUrl == null
                                 ? null
                                 : () => _openPhotoGalleryFromMessage(
@@ -1450,10 +1899,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                           );
                         }
 
-                        final pinTargetIds =
-                            pinPillsAfterIndex[i] ?? const <String>[];
+                        final pinEventsHere =
+                            pinPillsAfterIndex[i] ?? const <ChatPinEvent>[];
 
-                        if (!showDatePill && pinTargetIds.isEmpty) {
+                        if (!showDatePill && pinEventsHere.isEmpty) {
                           return bubble;
                         }
 
@@ -1466,26 +1915,55 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                                 label: _formatDateHeader(msgDate),
                               ),
                             bubble,
-                            for (final targetId in pinTargetIds)
+                            for (final pinEvent in pinEventsHere)
                               _PinnedEventPill(
-                                onTap: () =>
-                                    _jumpToMessage(targetId, messages),
+                                label: (pinEvent.pinnedById != null &&
+                                            pinEvent.pinnedById ==
+                                                currentUserId) ||
+                                        (pinEvent.pinnedByName ?? '')
+                                            .trim()
+                                            .isEmpty
+                                    ? 'You pinned a message.'
+                                    : '${pinEvent.pinnedByName!.trim()} pinned a message.',
+                                onTap: () => _jumpToMessage(
+                                  pinEvent.messageId,
+                                  messages,
+                                ),
                               ),
                           ],
                         );
                       },
                     ),
+                        if (_showScrollToBottom)
+                          Positioned(
+                            right: 12,
+                            bottom: 12,
+                            child: FloatingActionButton.small(
+                              heroTag: 'scrollToBottom_${widget.chatId}',
+                              onPressed: _scrollToLatest,
+                              backgroundColor: AppColors.mainSurface,
+                              foregroundColor: AppColors.primary,
+                              child: const Icon(Icons.keyboard_arrow_down),
+                            ),
+                          ),
+                      ],
+                    ),
             ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-              child: Text(
-                AppStrings.messagesShownIn.replaceFirst('{language}', language),
-                style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                  color: AppColors.textSecondary,
+            if (!hasChatMessages) ...[
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                child: Text(
+                  AppStrings.messagesShownIn.replaceFirst('{language}', language),
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    color: AppColors.textSecondary,
+                  ),
+                  textAlign: TextAlign.center,
                 ),
-                textAlign: TextAlign.center,
               ),
-            ),
+              _ChatPrivacyReminderRow(
+                onTap: _showPrivacyReminderSheet,
+              ),
+            ],
             if (_replyTo != null &&
               _isActiveMember &&
               !_blockStatus.isBlocked)
@@ -1557,6 +2035,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               ),
               MessageComposer(
                 onSend: _sendMessage,
+                mentionCandidates: mentionCandidates,
                 isRecording:
                     ref.watch(voiceSnippetProvider).status ==
                     VoiceSnippetStatus.recording,
@@ -1576,6 +2055,69 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               ),
             ],
           ],
+        ),
+      ),
+    );
+  }
+
+  void _showPrivacyReminderSheet() {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      backgroundColor: isDark ? AppColors.darkSurface : AppColors.mainSurface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheetContext) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: isDark
+                      ? AppColors.darkPrimary.withValues(alpha: 0.18)
+                      : AppColors.secondarySurface,
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(
+                  Icons.shield_outlined,
+                  size: 22,
+                  color: isDark ? AppColors.darkPrimary : AppColors.primary,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                AppStrings.chatPrivacyReminderTitle,
+                style: Theme.of(sheetContext).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                      color: isDark ? Colors.white : AppColors.textPrimary,
+                    ),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 8),
+              Text(
+                AppStrings.chatPrivacyReminder,
+                style: Theme.of(sheetContext).textTheme.bodyMedium?.copyWith(
+                      color: isDark ? Colors.white70 : AppColors.textSecondary,
+                      height: 1.4,
+                    ),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 18),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton(
+                  onPressed: () => Navigator.pop(sheetContext),
+                  child: const Text('Got it'),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -1665,10 +2207,70 @@ String _formatDateHeader(DateTime localDate) {
   return '$day ${months[target.month - 1]} ${target.year}';
 }
 
-class _PinnedEventPill extends StatelessWidget {
-  const _PinnedEventPill({required this.onTap});
+class _ChatPrivacyReminderRow extends StatelessWidget {
+  const _ChatPrivacyReminderRow({required this.onTap});
 
   final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final iconColor = isDark ? AppColors.darkPrimary : AppColors.primary;
+    final textColor = isDark ? Colors.white70 : AppColors.textSecondary;
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: Center(
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              onTap: onTap,
+              borderRadius: BorderRadius.circular(14),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 4,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.shield_outlined,
+                      size: 14,
+                      color: iconColor,
+                    ),
+                    const SizedBox(width: 5),
+                    Text(
+                      AppStrings.chatPrivacyReminderTitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                            color: textColor,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w500,
+                          ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PinnedEventPill extends StatelessWidget {
+  const _PinnedEventPill({
+    required this.onTap,
+    this.label = 'You pinned a message.',
+  });
+
+  final VoidCallback onTap;
+  final String label;
 
   @override
   Widget build(BuildContext context) {
@@ -1691,7 +2293,7 @@ class _PinnedEventPill extends StatelessWidget {
                 border: Border.all(color: AppColors.border),
               ),
               child: Text(
-                'You pinned a message.',
+                label,
                 style: Theme.of(context).textTheme.labelSmall?.copyWith(
                   color: AppColors.textSecondary,
                   fontWeight: FontWeight.w600,
@@ -1854,6 +2456,73 @@ class _ReplyComposerBanner extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _AddPhoneContactDialog extends StatefulWidget {
+  const _AddPhoneContactDialog({
+    required this.initialName,
+    required this.formattedPhone,
+  });
+
+  final String initialName;
+  final String formattedPhone;
+
+  @override
+  State<_AddPhoneContactDialog> createState() => _AddPhoneContactDialogState();
+}
+
+class _AddPhoneContactDialogState extends State<_AddPhoneContactDialog> {
+  late final TextEditingController _controller =
+      TextEditingController(text: widget.initialName);
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Add contact'),
+      content: SizedBox(
+        width: 300,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextField(
+              controller: _controller,
+              decoration: const InputDecoration(labelText: AppStrings.name),
+              autofocus: true,
+            ),
+            if (widget.formattedPhone.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Text(
+                widget.formattedPhone,
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      color: AppColors.textSecondary,
+                    ),
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text(AppStrings.cancel),
+        ),
+        FilledButton(
+          onPressed: () {
+            final v = _controller.text.trim();
+            Navigator.pop(context, v.isEmpty ? widget.initialName : v);
+          },
+          child: const Text(AppStrings.save),
+        ),
+      ],
     );
   }
 }

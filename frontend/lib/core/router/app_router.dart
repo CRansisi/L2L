@@ -112,6 +112,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: RouteNames.contactInfo,
         builder: (context, state) => ContactInfoScreen(
           chatId: Uri.decodeComponent(state.pathParameters['id'] ?? ''),
+          showMessageButton: state.uri.queryParameters['fromGroup'] == '1',
         ),
       ),
       GoRoute(

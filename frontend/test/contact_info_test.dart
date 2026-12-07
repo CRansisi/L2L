@@ -3,11 +3,13 @@ import 'dart:convert';
 import 'package:bhasha_bridge/core/constants/app_strings.dart';
 import 'package:bhasha_bridge/core/router/route_names.dart';
 import 'package:bhasha_bridge/core/theme/app_theme.dart';
+import 'package:bhasha_bridge/core/utils/local_preferences.dart';
 import 'package:bhasha_bridge/data/l2l_repository.dart';
 import 'package:bhasha_bridge/features/chat/chat_app_bar.dart';
 import 'package:bhasha_bridge/features/chat/chat_media_screen.dart';
 import 'package:bhasha_bridge/features/chat/chat_screen.dart';
 import 'package:bhasha_bridge/features/chat/contact_info_screen.dart';
+import 'package:bhasha_bridge/features/chat/mention_text.dart';
 import 'package:bhasha_bridge/features/chat/message_bubble.dart';
 import 'package:bhasha_bridge/features/chat/message_composer.dart';
 import 'package:bhasha_bridge/features/chat/photo_send_preview_screen.dart';
@@ -17,9 +19,11 @@ import 'package:bhasha_bridge/models/chat.dart';
 import 'package:bhasha_bridge/models/chat_storage_info.dart';
 import 'package:bhasha_bridge/models/contact.dart';
 import 'package:bhasha_bridge/models/message.dart';
+import 'package:bhasha_bridge/models/user_profile.dart';
 import 'package:bhasha_bridge/providers/backend_providers.dart';
 import 'package:bhasha_bridge/providers/chats_provider.dart';
 import 'package:bhasha_bridge/providers/contacts_provider.dart';
+import 'package:bhasha_bridge/providers/profile_provider.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -42,11 +46,15 @@ class _FakeDirectRepo implements L2LRepository {
 
   final List<({String contactUserId, String name, String phone})> savedEdits =
       [];
+  final List<({String contactUserId, String? avatarUrl})> savedAvatarEdits = [];
+  final Map<String, ChatPinState> remotePinnedStates = {};
   final List<String> clearedChatIds = [];
   final List<String> blockedTargets = [];
   final List<String> unblockedTargets = [];
   final Map<String, String?> chatLanguages = {};
   final List<({String fileName, String mimeType, int byteLength})> sentDocs = [];
+  final Map<String, ({String name, String phone})> savedOverrides = {};
+  String createdDirectChatId = 'direct-u2';
   List<ChatLinkItem> links = const [];
 
   @override
@@ -109,6 +117,7 @@ class _FakeDirectRepo implements L2LRepository {
     required String name,
     required String phone,
   }) async {
+    savedOverrides[contactUserId] = (name: name, phone: phone);
     savedEdits.add((contactUserId: contactUserId, name: name, phone: phone));
     contactInfo = DirectContactInfo(
       conversationId: contactInfo.conversationId,
@@ -121,6 +130,29 @@ class _FakeDirectRepo implements L2LRepository {
       preferredLanguage: contactInfo.preferredLanguage,
       customName: name,
       customPhone: phone,
+      blockedByMe: contactInfo.blockedByMe,
+      blockedByOther: contactInfo.blockedByOther,
+    );
+  }
+
+  @override
+  Future<void> saveContactAvatarOverride({
+    required String contactUserId,
+    required String? avatarUrl,
+  }) async {
+    savedAvatarEdits.add((contactUserId: contactUserId, avatarUrl: avatarUrl));
+    final normalized = (avatarUrl ?? '').trim();
+    contactInfo = DirectContactInfo(
+      conversationId: contactInfo.conversationId,
+      userId: contactInfo.userId,
+      name: contactInfo.name,
+      profileName: contactInfo.profileName,
+      phone: contactInfo.phone,
+      profilePhone: contactInfo.profilePhone,
+      avatarUrl: normalized.isEmpty ? null : normalized,
+      preferredLanguage: contactInfo.preferredLanguage,
+      customName: contactInfo.customName,
+      customPhone: contactInfo.customPhone,
       blockedByMe: contactInfo.blockedByMe,
       blockedByOther: contactInfo.blockedByOther,
     );
@@ -215,6 +247,15 @@ class _FakeDirectRepo implements L2LRepository {
   Future<void> markRead(String conversationId, int upToSequence) async {}
 
   @override
+  Future<({String name, String phone})?> getSavedContactOverride(
+    String contactUserId,
+  ) async =>
+      savedOverrides[contactUserId];
+
+  @override
+  Future<String> createDirect(String otherUserId) async => createdDirectChatId;
+
+  @override
   Future<void> sendDocumentAttachment({
     required String conversationId,
     required String clientMessageId,
@@ -239,6 +280,46 @@ class _FakeDirectRepo implements L2LRepository {
           photoPath: contactInfo.avatarUrl,
         ),
       ];
+
+  @override
+  Future<Map<String, ChatPinState>> fetchPinnedMessageStates({
+    String? conversationId,
+  }) async {
+    if (conversationId != null) {
+      final state = remotePinnedStates[conversationId];
+      return state == null ? const {} : {conversationId: state};
+    }
+    return Map<String, ChatPinState>.from(remotePinnedStates);
+  }
+
+  @override
+  Future<void> savePinnedMessageState({
+    required String conversationId,
+    required String? messageId,
+    DateTime? pinnedAt,
+    String? pinnedByName,
+  }) async {
+    final prev = remotePinnedStates[conversationId];
+    final nextEvents = List<ChatPinEvent>.from(prev?.events ?? const []);
+    final cleanId =
+        (messageId == null || messageId.trim().isEmpty) ? null : messageId.trim();
+    final effectiveAt = (pinnedAt ?? DateTime.now().toUtc()).toUtc();
+    if (cleanId != null) {
+      nextEvents.add((
+        messageId: cleanId,
+        pinnedAt: effectiveAt,
+        pinnedById: currentUserId,
+        pinnedByName: pinnedByName,
+      ));
+    }
+    remotePinnedStates[conversationId] = (
+      activeMessageId: cleanId,
+      activePinnedAt: cleanId == null ? null : effectiveAt,
+      activePinnedById: cleanId == null ? null : currentUserId,
+      activePinnedByName: cleanId == null ? null : pinnedByName,
+      events: nextEvents,
+    );
+  }
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -1073,4 +1154,728 @@ void main() {
     expect(repo.sentDocs.first.mimeType, 'application/pdf');
     expect(repo.sentDocs.first.byteLength, 4);
   });
+
+  testWidgets(
+    'ChatListTile prefixes group last messages with sender name and media icons',
+    (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light,
+          home: Scaffold(
+            body: Column(
+              children: [
+                ChatListTile(
+                  chat: const Chat(
+                    id: 'g1',
+                    name: 'LingoNex',
+                    isGroup: true,
+                    lastMessageSenderName: 'Nirman-Pugoda',
+                    lastMessage: 'personal profile?',
+                  ),
+                  onTap: () {},
+                ),
+                ChatListTile(
+                  chat: const Chat(
+                    id: 'g2',
+                    name: 'Lanka hotel food delivery',
+                    isGroup: true,
+                    lastMessageSenderName: 'LANKA',
+                    lastMessage: '📷 Photo',
+                    lastMessageAttachmentMimeType: 'image/jpeg',
+                  ),
+                  onTap: () {},
+                ),
+                ChatListTile(
+                  chat: const Chat(
+                    id: 'g3',
+                    name: 'Devs',
+                    isGroup: true,
+                    lastMessageSenderName: 'Nirman-Pugoda',
+                    lastMessage: '📄 app-release.apk',
+                    lastMessageAttachmentMimeType: 'application/vnd.android.package-archive',
+                    lastMessageAttachmentFileName: 'app-release.apk',
+                  ),
+                  onTap: () {},
+                ),
+                ChatListTile(
+                  chat: const Chat(
+                    id: 'd1',
+                    name: 'Sachini',
+                    isGroup: false,
+                    lastMessageSenderName: 'Sachini',
+                    lastMessage: 'Nidida',
+                  ),
+                  onTap: () {},
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Nirman-Pugoda: personal profile?'), findsOneWidget);
+      expect(find.text('LANKA: '), findsOneWidget);
+      expect(find.text('Photo'), findsOneWidget);
+      expect(find.byIcon(Icons.photo_outlined), findsOneWidget);
+      expect(find.text('Nirman-Pugoda: '), findsOneWidget);
+      expect(find.text('app-release.apk'), findsOneWidget);
+      expect(find.byIcon(Icons.insert_drive_file_outlined), findsOneWidget);
+      // Direct chats do not prefix sender name.
+      expect(find.text('Nidida'), findsOneWidget);
+      expect(find.text('Sachini: Nidida'), findsNothing);
+    },
+  );
+
+  test('Message phone-change marker encodes and parses round-trip cleanly', () {
+    final encoded = Message.encodePhoneChangeMarker(
+      actorName: 'Sandagomi UOJ',
+      oldPhone: '+94771112222',
+      newPhone: '+94779998888',
+      actorId: 'u-sandagomi',
+    );
+    final decoded = Message.parsePhoneChangeMarker(encoded);
+    expect(decoded, isNotNull);
+    expect(decoded!.actorName, 'Sandagomi UOJ');
+    expect(decoded.oldPhone, '+94771112222');
+    expect(decoded.newPhone, '+94779998888');
+    expect(decoded.actorId, 'u-sandagomi');
+  });
+
+  testWidgets(
+    'ChatScreen displays tappable phone-number-changed banner and opens Message new number dialog',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final repo = _FakeDirectRepo(
+        currentUserId: 'u1',
+        contactInfo: const DirectContactInfo(
+          conversationId: 'g1',
+          userId: 'u2',
+          name: 'Sandagomi UOJ CS',
+          profileName: 'Sandagomi UOJ CS',
+          phone: '+94779998888',
+          profilePhone: '+94779998888',
+        ),
+      );
+      // Pre-mark user u2 as an already saved contact matching Image 2.
+      repo.savedOverrides['u2'] = (
+        name: 'Sandagomi UOJ CS',
+        phone: '+94779998888',
+      );
+      repo.createdDirectChatId = 'd-new-u2';
+
+      await tester.pumpWidget(
+        _wrapRouter(
+          repo: repo,
+          home: const ChatScreen(chatId: 'g1'),
+          initialMessages: const [
+            Message(
+              id: 'ev-phone-1',
+              text: '',
+              isOutgoing: false,
+              type: MessageType.system,
+              sequence: 1,
+              eventType: 'phone_number_changed',
+              eventActorId: 'u2',
+              eventActorName: 'Sandagomi-Rathnapura UOJ(CS)',
+              eventMetadata: {
+                'actor_name': 'Sandagomi-Rathnapura UOJ(CS)',
+                'old_phone': '+94771112222',
+                'new_phone': '+94779998888',
+              },
+            ),
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text(
+          'Sandagomi-Rathnapura UOJ(CS) changed their phone number to a new number.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Message or add the new number'), findsOneWidget);
+
+      await tester.tap(find.text('Message or add the new number'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Sandagomi UOJ CS is already added'), findsOneWidget);
+      expect(find.text('Got it'), findsOneWidget);
+      expect(find.text('Message new number'), findsOneWidget);
+
+      await tester.tap(find.text('Message new number'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('CHAT:d-new-u2'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'ChatScreen hides phone-number-changed banner when event actor is current user',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final repo = _FakeDirectRepo(
+        currentUserId: 'u1',
+        contactInfo: const DirectContactInfo(
+          conversationId: 'g1',
+          userId: 'u2',
+          name: 'Miruba',
+          profileName: 'Miruba',
+          phone: '+94771234567',
+          profilePhone: '+94771234567',
+        ),
+      );
+
+      await tester.pumpWidget(
+        _wrapRouter(
+          repo: repo,
+          home: const ChatScreen(chatId: 'g1'),
+          initialMessages: const [
+            Message(
+              id: 'ev-self-phone',
+              text: '',
+              isOutgoing: false,
+              type: MessageType.system,
+              sequence: 1,
+              eventType: 'phone_number_changed',
+              eventActorId: 'u1',
+              eventActorName: 'Me',
+              eventMetadata: {
+                'actor_name': 'Me',
+                'old_phone': '+94771111111',
+                'new_phone': '+94772222222',
+              },
+            ),
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('changed your phone number'), findsNothing);
+      expect(find.textContaining('changed their phone number'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'Tapping phone-number-changed banner for unsaved contact offers Add to contacts then shows already added',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final repo = _FakeDirectRepo(
+        currentUserId: 'u1',
+        contactInfo: const DirectContactInfo(
+          conversationId: 'g1',
+          userId: 'u2',
+          name: 'Sandagomi UOJ CS',
+          profileName: 'Sandagomi UOJ CS',
+          phone: '+94779998888',
+          profilePhone: '+94779998888',
+        ),
+      );
+
+      await tester.pumpWidget(
+        _wrapRouter(
+          repo: repo,
+          home: const ChatScreen(chatId: 'g1'),
+          initialMessages: const [
+            Message(
+              id: 'ev-unsaved-phone',
+              text: '',
+              isOutgoing: false,
+              type: MessageType.system,
+              sequence: 1,
+              eventType: 'phone_number_changed',
+              eventActorId: 'u2',
+              eventActorName: 'Sandagomi-Rathnapura UOJ(CS)',
+              eventMetadata: {
+                'actor_name': 'Sandagomi-Rathnapura UOJ(CS)',
+                'old_phone': '+94771112222',
+                'new_phone': '+94779998888',
+              },
+            ),
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Message or add the new number'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Got it'), findsOneWidget);
+      expect(find.text('Add to contacts'), findsOneWidget);
+      expect(find.text('Message new number'), findsOneWidget);
+
+      await tester.tap(find.text('Add to contacts'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Add contact'), findsOneWidget);
+      await tester.tap(find.text(AppStrings.save));
+      await tester.pumpAndSettle();
+
+      expect(repo.savedOverrides['u2']?.phone, '+94779998888');
+
+      // Re-opening the alert now shows the already-added state cleanly.
+      await tester.tap(find.text('Message or add the new number'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Sandagomi-Rathnapura UOJ(CS) is already added'),
+        findsOneWidget,
+      );
+      expect(find.text('Add to contacts'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'MessageComposer @ mention picker filters group members and inserts selected mention',
+    (tester) async {
+      String? sentText;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light,
+          home: Scaffold(
+            body: Align(
+              alignment: Alignment.bottomCenter,
+              child: MessageComposer(
+                onSend: (v) => sentText = v,
+                mentionCandidates: const [
+                  MentionCandidate(
+                    id: '__all__',
+                    name: 'all',
+                    subtitle: 'Mention all members in this chat',
+                    isAll: true,
+                  ),
+                  MentionCandidate(
+                    id: 'u2',
+                    name: 'Miruba UOJ',
+                    subtitle: 'தமிழ்',
+                  ),
+                  MentionCandidate(
+                    id: 'u3',
+                    name: 'Nisansala UOJ (CS)',
+                    subtitle: 'සිංහල',
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+
+      // Email-like text with '@' does not trigger mention picker.
+      await tester.enterText(find.byType(TextField), 'user@domain');
+      await tester.pumpAndSettle();
+      expect(find.text('Mention all members in this chat'), findsNothing);
+
+      // Typing '@' at start opens all + group members.
+      await tester.enterText(find.byType(TextField), '@');
+      await tester.pumpAndSettle();
+      expect(find.text('all'), findsOneWidget);
+      expect(find.text('Mention all members in this chat'), findsOneWidget);
+      expect(find.text('Miruba UOJ'), findsOneWidget);
+      expect(find.text('Nisansala UOJ (CS)'), findsOneWidget);
+
+      // Filtering narrows down candidates cleanly.
+      await tester.enterText(find.byType(TextField), '@Mir');
+      await tester.pumpAndSettle();
+      expect(find.text('Miruba UOJ'), findsOneWidget);
+      expect(find.text('Nisansala UOJ (CS)'), findsNothing);
+
+      await tester.tap(find.text('Miruba UOJ'));
+      await tester.pumpAndSettle();
+
+      // Popup closes and text inserts '@Miruba UOJ '.
+      expect(find.text('Mention all members in this chat'), findsNothing);
+      await tester.tap(find.byTooltip(AppStrings.send));
+      await tester.pumpAndSettle();
+      expect(sentText, '@Miruba UOJ');
+    },
+  );
+
+  testWidgets(
+    'Group MessageBubble highlights member mentions and pills self/all mentions',
+    (tester) async {
+      final msg = Message(
+        id: 'm-mention-1',
+        text: '@Chathumee Ransisi @Nisansala UOJ (CS) please check',
+        originalText: '@Chathumee Ransisi @Nisansala UOJ (CS) please check',
+        isOutgoing: false,
+        senderId: 'u3',
+        senderName: 'Nirman-Pugoda UOJ',
+        sourceLanguage: '',
+        createdAt: DateTime(2026, 12, 6, 9, 48),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light,
+          home: Scaffold(
+            body: MessageBubble(
+              message: msg,
+              isGroup: true,
+              showOriginalByDefault: false,
+              currentUserName: 'Chathumee Ransisi',
+              mentionNames: const [
+                'Chathumee Ransisi',
+                'Nisansala UOJ (CS)',
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Self mention renders inside a pill WidgetSpan Text widget.
+      expect(find.text('@Chathumee Ransisi'), findsOneWidget);
+      // Full message text spans are rendered cleanly.
+      expect(
+        find.textContaining('Nisansala UOJ (CS)', findRichText: true),
+        findsOneWidget,
+      );
+    },
+  );
+
+  testWidgets(
+    'Short MessageBubble footer scales cleanly without RenderFlex overflow',
+    (tester) async {
+      final msg = Message(
+        id: 'm-short-1',
+        text: 'Hi',
+        isOutgoing: true,
+        status: DeliveryStatus.read,
+        createdAt: DateTime(2026, 12, 6, 22, 0),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light,
+          home: Scaffold(
+            body: Align(
+              alignment: Alignment.topRight,
+              child: SizedBox(
+                width: 72,
+                child: MessageBubble(
+                  message: msg,
+                  isGroup: false,
+                  showOriginalByDefault: false,
+                  isPinned: true,
+                  isStarred: true,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Hi'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'ContactInfoScreen avatar shows camera badge and opens photo options sheet (View photo, Camera, Gallery, Delete Photo)',
+    (tester) async {
+      const dataUrl =
+          'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+      final repo = _FakeDirectRepo(
+        currentUserId: 'u1',
+        contactInfo: const DirectContactInfo(
+          conversationId: 'd1',
+          userId: 'u2',
+          name: 'Susaritha',
+          profileName: 'Susaritha',
+          phone: '+94776085722',
+          profilePhone: '+94776085722',
+          avatarUrl: dataUrl,
+        ),
+      );
+
+      await tester.pumpWidget(
+        _wrapRouter(repo: repo, home: const ContactInfoScreen(chatId: 'd1')),
+      );
+      await tester.pumpAndSettle();
+
+      // Group-info style camera badge is visible on the contact avatar.
+      expect(find.byIcon(Icons.camera_alt), findsOneWidget);
+
+      // Tapping the profile avatar opens the photo options sheet.
+      await tester.tap(find.byIcon(Icons.camera_alt));
+      await tester.pumpAndSettle();
+
+      expect(find.text('View photo'), findsOneWidget);
+      expect(find.text(AppStrings.camera), findsOneWidget);
+      expect(find.text(AppStrings.gallery), findsOneWidget);
+      expect(find.text(AppStrings.deletePhoto), findsOneWidget);
+
+      // View photo opens the full-screen photo viewer.
+      await tester.tap(find.text('View photo'));
+      await tester.pumpAndSettle();
+      expect(find.byType(InteractiveViewer), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      // Re-open sheet and delete photo.
+      await tester.tap(find.byIcon(Icons.camera_alt));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(AppStrings.deletePhoto));
+      await tester.pumpAndSettle();
+
+      expect(repo.savedAvatarEdits.length, 1);
+      expect(repo.savedAvatarEdits.first.contactUserId, 'u2');
+      expect(repo.savedAvatarEdits.first.avatarUrl, isNull);
+
+      // After deletion, View photo is hidden while Camera/Gallery/Delete remain.
+      await tester.tap(find.byIcon(Icons.camera_alt));
+      await tester.pumpAndSettle();
+      expect(find.text('View photo'), findsNothing);
+      expect(find.text(AppStrings.camera), findsOneWidget);
+      expect(find.text(AppStrings.gallery), findsOneWidget);
+      expect(find.text(AppStrings.deletePhoto), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'Pinning a message displays "{name} pinned a message" in chat front preview and reverts when unpinned',
+    (tester) async {
+      final msgTime = DateTime.utc(2026, 12, 7, 3, 38);
+      final pinTime = DateTime.utc(2026, 12, 7, 3, 45);
+      final repo = _FakeDirectRepo(
+        currentUserId: 'u1',
+        contactInfo: const DirectContactInfo(
+          conversationId: 'd1',
+          userId: 'u2',
+          name: 'Susaritha',
+          profileName: 'Susaritha',
+        ),
+      );
+
+      final container = ProviderContainer(
+        overrides: [
+          repositoryProvider.overrideWithValue(repo),
+          sessionUserIdProvider.overrideWith((_) => Stream.value(null)),
+          chatsProvider.overrideWith(_RealRefreshChatsNotifier.new),
+          profileProvider.overrideWith(
+            () => _FixedProfileNotifier(
+              const UserProfile(name: 'Miruba', phone: '+94771234567'),
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      // Save a pinned message after the last message time.
+      await LocalPreferences.savePinnedMessage(
+        'd1',
+        'm1',
+        pinnedAt: pinTime,
+        pinnedByName: 'Miruba',
+        userId: 'u1',
+      );
+      await container.read(chatsProvider.notifier).refresh();
+
+      var chats = container.read(chatsProvider);
+      expect(chats.length, 1);
+      expect(chats.first.lastMessage, 'Miruba pinned a message');
+      expect(chats.first.lastMessageAt, pinTime);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.light,
+          home: Scaffold(
+            body: ChatListTile(chat: chats.first, onTap: () {}),
+          ),
+        ),
+      );
+      expect(find.text('Susaritha'), findsOneWidget);
+      expect(find.text('Miruba pinned a message'), findsOneWidget);
+
+      // Unpinning restores the normal conversation preview.
+      await LocalPreferences.savePinnedMessage('d1', null, userId: 'u1');
+      await container.read(chatsProvider.notifier).refresh();
+      chats = container.read(chatsProvider);
+      expect(chats.first.lastMessage, isNull);
+
+      // Pinning locally updates state immediately without waiting for network.
+      container.read(chatsProvider.notifier).setPinnedMessagePreviewLocally(
+            'd1',
+            pinnedByName: 'Miruba',
+            pinnedAt: msgTime,
+          );
+      expect(
+        container.read(chatsProvider).first.lastMessage,
+        'Miruba pinned a message',
+      );
+    },
+  );
+
+  testWidgets(
+    'Pinned messages persist permanently via backend across logout and relogin with cleared local storage',
+    (tester) async {
+      final pinTime = DateTime.utc(2026, 12, 7, 4, 15);
+      final repo = _FakeDirectRepo(
+        currentUserId: 'u1',
+        contactInfo: const DirectContactInfo(
+          conversationId: 'd1',
+          userId: 'u2',
+          name: 'Susaritha',
+          profileName: 'Susaritha',
+        ),
+      );
+
+      // Persist a pin on the backend (as done when user pins a message).
+      await repo.savePinnedMessageState(
+        conversationId: 'd1',
+        messageId: 'm1',
+        pinnedAt: pinTime,
+        pinnedByName: 'Miruba',
+      );
+
+      // Simulate logout + relogin with completely empty local storage.
+      SharedPreferences.setMockInitialValues({});
+
+      // 1) Chat list restores "{name} pinned a message" from backend.
+      final container = ProviderContainer(
+        overrides: [
+          repositoryProvider.overrideWithValue(repo),
+          sessionUserIdProvider.overrideWith((_) => Stream.value(null)),
+          chatsProvider.overrideWith(_RealRefreshChatsNotifier.new),
+          profileProvider.overrideWith(
+            () => _FixedProfileNotifier(
+              const UserProfile(name: 'Miruba', phone: '+94771234567'),
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await container.read(chatsProvider.notifier).refresh();
+      final chats = container.read(chatsProvider);
+      expect(chats.length, 1);
+      expect(chats.first.lastMessage, 'Miruba pinned a message');
+      expect(chats.first.lastMessageAt, pinTime);
+
+      // 2) Opening ChatScreen restores pinned banner and timeline pill from backend.
+      SharedPreferences.setMockInitialValues({});
+      await tester.pumpWidget(
+        _wrapRouter(
+          repo: repo,
+          home: const ChatScreen(chatId: 'd1'),
+          initialMessages: [
+            Message(
+              id: 'm1',
+              text: 'Important meeting at 5 PM',
+              isOutgoing: false,
+              sequence: 1,
+              createdAt: DateTime.utc(2026, 12, 7, 4, 10),
+            ),
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Pinned banner shows the pinned message text and Unpin button.
+      expect(find.byTooltip('Unpin'), findsOneWidget);
+      expect(find.text('You pinned a message.'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'ChatScreen shows auto-language note and Privacy reminder row only when chat is empty and hides both when chat has messages',
+    (tester) async {
+      final repo = _FakeDirectRepo(
+        currentUserId: 'u1',
+        contactInfo: const DirectContactInfo(
+          conversationId: 'd1',
+          userId: 'u2',
+          name: 'Susaritha',
+          profileName: 'Susaritha',
+        ),
+      );
+
+      // 1) Empty direct chat: both notices are shown together above composer.
+      await tester.pumpWidget(
+        _wrapRouter(
+          repo: repo,
+          home: const ChatScreen(chatId: 'd1'),
+          initialMessages: const [],
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final rowFinder = find.text(AppStrings.chatPrivacyReminderTitle);
+      expect(rowFinder, findsOneWidget);
+      expect(find.byIcon(Icons.shield_outlined), findsOneWidget);
+      expect(find.textContaining('Messages are shown in'), findsOneWidget);
+      expect(find.text(AppStrings.chatPrivacyReminder), findsNothing);
+
+      final rowBottom = tester.getBottomLeft(rowFinder).dy;
+      final composerTop = tester.getTopLeft(find.byType(MessageComposer)).dy;
+      expect(rowBottom, lessThanOrEqualTo(composerTop));
+
+      // Tapping "Privacy reminder" opens the full notice in a bottom sheet.
+      await tester.tap(rowFinder);
+      await tester.pumpAndSettle();
+      expect(find.text(AppStrings.chatPrivacyReminder), findsOneWidget);
+      await tester.tap(find.text('Got it'));
+      await tester.pumpAndSettle();
+      expect(find.text(AppStrings.chatPrivacyReminder), findsNothing);
+
+      // 2) Brand-new group chat with only a system event still shows both notices.
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(
+        _wrapRouter(
+          repo: repo,
+          home: const ChatScreen(chatId: 'd1'),
+          initialMessages: const [
+            Message(
+              id: 'sys1',
+              text: 'You created the group',
+              isOutgoing: false,
+              type: MessageType.system,
+              eventType: 'group_created',
+              sequence: 1,
+            ),
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(AppStrings.chatPrivacyReminderTitle), findsOneWidget);
+      expect(find.textContaining('Messages are shown in'), findsOneWidget);
+
+      // 3) Chat with a real message hides both notices.
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(
+        _wrapRouter(
+          repo: repo,
+          home: const ChatScreen(chatId: 'd1'),
+          initialMessages: const [
+            Message(
+              id: 'm1',
+              text: 'Hello!',
+              isOutgoing: true,
+              sequence: 1,
+            ),
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(AppStrings.chatPrivacyReminderTitle), findsNothing);
+      expect(find.byIcon(Icons.shield_outlined), findsNothing);
+      expect(find.textContaining('Messages are shown in'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+}
+
+class _RealRefreshChatsNotifier extends ChatsNotifier {
+  @override
+  List<Chat> build() => const [];
+}
+
+class _FixedProfileNotifier extends ProfileNotifier {
+  _FixedProfileNotifier(this._profile);
+  final UserProfile _profile;
+
+  @override
+  UserProfile? build() => _profile;
 }
