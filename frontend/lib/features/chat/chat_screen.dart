@@ -120,25 +120,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   Future<void> _openSenderInfo(Message message) async {
     final userId = message.senderId;
-    if (userId == null) return;
+    if (userId == null || !mounted) return;
     final chats = ref.read(chatsProvider);
     final existingDirect = chats.where(
       (c) => !c.isGroup && message.senderName != null && c.name == message.senderName,
     );
-    if (existingDirect.isNotEmpty) {
-      await context.push(
-        '${RouteNames.contactInfo.replaceFirst(':id', Uri.encodeComponent(existingDirect.first.id))}?fromGroup=1',
-      );
-      return;
-    }
-    if (!mounted) return;
     final name = (message.senderName?.trim().isNotEmpty ?? false)
         ? message.senderName!.trim()
         : (message.senderPhone ?? 'Member');
     await showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
-      builder: (_) => SafeArea(
+      builder: (sheetContext) => SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
           child: Column(
@@ -173,27 +166,59 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                 ),
               ],
               const SizedBox(height: 16),
-              MouseRegion(
-                cursor: SystemMouseCursors.click,
-                child: FilledButton.icon(
-                  onPressed: () async {
-                    Navigator.pop(context);
-                    final repo = ref.read(repositoryProvider);
-                    if (repo == null) return;
-                    try {
-                      final directChatId = await repo.createDirect(userId);
-                      if (!mounted) return;
-                      await context.push(
-                        RouteNames.chat.replaceFirst(
-                          ':id',
-                          Uri.encodeComponent(directChatId),
-                        ),
-                      );
-                    } catch (_) {}
-                  },
-                  icon: const Icon(Icons.chat_outlined, size: 18),
-                  label: const Text('Message'),
-                ),
+              Row(
+                children: [
+                  Expanded(
+                    child: MouseRegion(
+                      cursor: SystemMouseCursors.click,
+                      child: FilledButton.icon(
+                        onPressed: () async {
+                          Navigator.pop(sheetContext);
+                          final repo = ref.read(repositoryProvider);
+                          if (repo == null) return;
+                          try {
+                            final directChatId = existingDirect.isNotEmpty
+                                ? existingDirect.first.id
+                                : await repo.createDirect(userId);
+                            if (!mounted) return;
+                            await context.push(
+                              RouteNames.chat.replaceFirst(
+                                ':id',
+                                Uri.encodeComponent(directChatId),
+                              ),
+                            );
+                          } catch (_) {}
+                        },
+                        icon: const Icon(Icons.chat_outlined, size: 18),
+                        label: const Text('Message'),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: MouseRegion(
+                      cursor: SystemMouseCursors.click,
+                      child: OutlinedButton.icon(
+                        onPressed: () async {
+                          Navigator.pop(sheetContext);
+                          final repo = ref.read(repositoryProvider);
+                          if (repo == null) return;
+                          try {
+                            final directChatId = existingDirect.isNotEmpty
+                                ? existingDirect.first.id
+                                : await repo.createDirect(userId);
+                            if (!mounted) return;
+                            await context.push(
+                              '${RouteNames.contactInfo.replaceFirst(':id', Uri.encodeComponent(directChatId))}?fromGroup=1',
+                            );
+                          } catch (_) {}
+                        },
+                        icon: const Icon(Icons.info_outline, size: 18),
+                        label: const Text('Info'),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
