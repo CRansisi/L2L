@@ -52,11 +52,14 @@ class TranslatedText extends StatelessWidget {
     final showTranslation =
         !hasFailed && !isPending && translatedText.isNotEmpty;
     final primaryText = showTranslation ? translatedText : originalText;
-    final canShowOriginal =
-        showTranslation && showOriginal && originalText.isNotEmpty;
-    final hasMeta = !isPending && !hasFailed && originalText.isNotEmpty;
+    final isTranslated = showTranslation &&
+        originalText.isNotEmpty &&
+        originalText.trim() != translatedText.trim();
+    final canShowOriginal = isTranslated && showOriginal;
+    final hasMeta = isTranslated;
     final footerGoesOnMetaRow =
         trailingFooter != null && hasMeta && !canShowOriginal && !isUncertain;
+    final originalFontSize = (fontSize - 2.5).clamp(11.0, 14.0);
 
     final metaWrap = hasMeta
         ? MouseRegion(
@@ -151,21 +154,41 @@ class TranslatedText extends StatelessWidget {
         ],
         if (canShowOriginal) ...[
           const Padding(
-            padding: EdgeInsets.symmetric(vertical: 6),
+            padding: EdgeInsets.symmetric(vertical: 5),
             child: _DashedDivider(color: AppColors.border),
           ),
           Align(
             alignment: Alignment.centerLeft,
             widthFactor: 1.0,
-            child: MentionRichText(
-              text: originalText,
-              style: textStyle?.copyWith(color: AppColors.textSecondary),
-              mentionNames: mentionNames,
-              currentUserName: currentUserName,
-              enableMentions: enableMentions,
-              selectable: selectable,
-            ),
+child: MentionRichText(
+  text: originalText,
+  style: textStyle?.copyWith(
+    fontSize: originalFontSize,
+    height: 1.32,
+    color: AppColors.textSecondary,
+  ),
+  mentionNames: mentionNames,
+  currentUserName: currentUserName,
+  enableMentions: enableMentions,
+  selectable: selectable,
+),
           ),
+          if (showTranslationLabel && sourceLanguage.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                widthFactor: 1.0,
+                child: Text(
+                  '- $sourceLanguage',
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: AppColors.textSecondary.withValues(alpha: 0.78),
+                        fontSize: 10,
+                        fontStyle: FontStyle.italic,
+                      ),
+                ),
+              ),
+            ),
         ],
         if (isUncertain)
           Container(

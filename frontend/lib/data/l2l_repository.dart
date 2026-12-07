@@ -554,6 +554,8 @@ class L2LRepository {
     return links;
   }
 
+  final Map<String, ({String url, DateTime expiresAt})> _signedUrlCache = {};
+
   Future<String?> _resolveAttachmentUrl(String storagePath) async {
     final trimmed = storagePath.trim();
     if (trimmed.isEmpty) {
@@ -564,10 +566,19 @@ class L2LRepository {
         trimmed.startsWith('data:')) {
       return trimmed;
     }
+    final cached = _signedUrlCache[trimmed];
+    if (cached != null && DateTime.now().isBefore(cached.expiresAt)) {
+      return cached.url;
+    }
     try {
-      return await _client.storage
+      final url = await _client.storage
           .from('attachments')
           .createSignedUrl(trimmed, 3600);
+      _signedUrlCache[trimmed] = (
+        url: url,
+        expiresAt: DateTime.now().add(const Duration(minutes: 50)),
+      );
+      return url;
     } catch (_) {
       return null;
     }
@@ -769,11 +780,24 @@ class L2LRepository {
   }
 
   Future<List<Chat>> listConversations() async {
-    final rows = await _client.rpc('list_conversations') as List;
-    final overrides = await _savedContactsMap();
-    final avatarOverrides = await _contactAvatarOverridesMap();
-    final chatLangs = await _chatLanguagesMap();
-    final me = await _myProfile();
+final initial = await Future.wait<dynamic>([
+  _client.rpc('list_conversations'),
+  _savedContactsMap(),
+  _chatLanguagesMap(),
+  _myProfile(),
+  _contactAvatarOverridesMap(),
+]);
+
+final rows = initial[0] as List;
+
+final overrides =
+    initial[1] as Map<String, ({String name, String phone})>;
+
+final chatLangs = initial[2] as Map<String, String>;
+
+final me = initial[3] as Map<String, dynamic>;
+
+final avatarOverrides = initial[4];
     final globalLang = (me['preferred_language'] as String?) ?? 'en';
     final style = (me['preferred_translation_style'] as String?) ?? 'natural';
 
@@ -2216,10 +2240,6 @@ class L2LRepository {
     int? beforeSequence,
     int limit = pageSize,
   }) async {
-    final me = await _myProfile();
-    final chatOverrideLang = await getConversationLanguage(conversationId);
-    final lang = chatOverrideLang ?? (me['preferred_language'] as String);
-    final style = me['preferred_translation_style'] as String;
     var query = _client.from('messages').select(
           'id, sender_id, original_text, detected_language, conversation_sequence, '
           'created_at, deleted_at, reply_to_message_id, revision, client_message_id, '
@@ -2232,11 +2252,19 @@ class L2LRepository {
     if (beforeSequence != null) {
       query = query.lt('conversation_sequence', beforeSequence);
     }
-    final rows = await query
-        .order('conversation_sequence', ascending: false)
-        .limit(limit) as List;
 
-    // Resolve reply previews from the same page (fall back to a lookup).
+    final initial = await Future.wait<dynamic>([
+      _myProfile(),
+      getConversationLanguage(conversationId),
+      query.order('conversation_sequence', ascending: false).limit(limit),
+    ]);
+    final me = initial[0] as Map<String, dynamic>;
+    final chatOverrideLang = initial[1] as String?;
+    final rows = initial[2] as List;
+    final lang = chatOverrideLang ?? (me['preferred_language'] as String);
+    final style = me['preferred_translation_style'] as String;
+
+    // Resolve reply previews and attachment signed URLs in parallel.
     final byId = <String, Map<String, dynamic>>{
       for (final r in rows) (r as Map<String, dynamic>)['id'] as String: r,
     };
@@ -2246,20 +2274,63 @@ class L2LRepository {
             !byId.containsKey(r['reply_to_message_id']))
           r['reply_to_message_id'] as String,
     };
-    if (missing.isNotEmpty) {
-      final extra = await _client
-          .from('messages')
-          .select(
-            'id, sender_id, original_text, revision, '
-            'sender:profiles(display_name, phone), '
-            'message_translations(target_language, translation_style, '
-            'translation_status, translated_text, message_revision)',
-          )
-          .inFilter('id', missing.toList()) as List;
-      for (final r in extra) {
-        byId[(r as Map<String, dynamic>)['id'] as String] = r;
+    final attachmentPaths = <String>{};
+    for (final dynamic r in rows) {
+      final row = r as Map<String, dynamic>;
+      if (row['deleted_at'] != null) continue;
+      final attachments = (row['message_attachments'] as List?)
+              ?.cast<Map<String, dynamic>>() ??
+          const [];
+      if (attachments.isNotEmpty) {
+        final path = (attachments.first['storage_path'] as String?)?.trim();
+        if (path != null && path.isNotEmpty) {
+          attachmentPaths.add(path);
+        }
       }
     }
+
+    final hasFullMessagePage = rows.length >= limit;
+    final minSeq = hasFullMessagePage && rows.isNotEmpty
+        ? ((rows.last as Map<String, dynamic>)['conversation_sequence'] as num)
+            .toInt()
+        : null;
+
+    final secondary = await Future.wait<dynamic>([
+      if (missing.isNotEmpty)
+        _client
+            .from('messages')
+            .select(
+              'id, sender_id, original_text, revision, '
+              'sender:profiles(display_name, phone), '
+              'message_translations(target_language, translation_style, '
+              'translation_status, translated_text, message_revision)',
+            )
+            .inFilter('id', missing.toList())
+      else
+        Future<List<dynamic>>.value(const []),
+      if (attachmentPaths.isNotEmpty)
+        Future.wait(
+          attachmentPaths.map((p) async => MapEntry(p, await _resolveAttachmentUrl(p))),
+        )
+      else
+        Future<List<MapEntry<String, String?>>>.value(const []),
+      fetchGroupEvents(
+        conversationId,
+        minSequence: minSeq,
+        beforeSequence: beforeSequence,
+        limit: limit,
+      ),
+    ]);
+
+    final extra = secondary[0] as List;
+    for (final r in extra) {
+      byId[(r as Map<String, dynamic>)['id'] as String] = r;
+    }
+    final resolvedUrls = <String, String?>{
+      for (final entry in (secondary[1] as List<MapEntry<String, String?>>))
+        entry.key: entry.value,
+    };
+    final events = secondary[2] as List<Message>;
 
     final result = <Message>[];
     for (final dynamic r in rows) {
@@ -2336,10 +2407,10 @@ class L2LRepository {
         attId = att['id'] as String?;
         attMime = (att['mime_type'] as String?)?.toLowerCase();
         attName = att['file_name'] as String?;
-        final path = att['storage_path'] as String?;
+        final path = (att['storage_path'] as String?)?.trim();
 
         if (path != null && path.isNotEmpty) {
-          attUrl = await _resolveAttachmentUrl(path);
+          attUrl = resolvedUrls[path];
         }
       }
 
@@ -2449,37 +2520,26 @@ class L2LRepository {
 
     final orderedMessages = result.reversed.toList();
 
-    final hasFullMessagePage = rows.length >= limit;
-    final minSeq = hasFullMessagePage && orderedMessages.isNotEmpty
-        ? orderedMessages.first.sequence
-        : null;
+final rpcPhoneActors = {
+  for (final m in events)
+    if (m.eventType == 'phone_number_changed' &&
+        m.eventActorId != null)
+      m.eventActorId!,
+};
 
-    final events = await fetchGroupEvents(
-      conversationId,
-      minSequence: minSeq,
-      beforeSequence: beforeSequence,
-      limit: limit,
-    );
+final extraPhoneEvents = beforeSequence == null
+    ? await _peerPhoneChangeEvents(
+        conversationId,
+        orderedMessages,
+        rpcPhoneActors,
+      )
+    : const <Message>[];
 
-    final rpcPhoneActors = {
-      for (final m in events)
-        if (m.eventType == 'phone_number_changed' && m.eventActorId != null)
-          m.eventActorId!,
-    };
-
-    final extraPhoneEvents = beforeSequence == null
-        ? await _peerPhoneChangeEvents(
-            conversationId,
-            orderedMessages,
-            rpcPhoneActors,
-          )
-        : const <Message>[];
-
-    final coveredActors = {
-      ...rpcPhoneActors,
-      for (final m in extraPhoneEvents)
-        if (m.eventActorId != null) m.eventActorId!,
-    };
+final coveredActors = {
+  ...rpcPhoneActors,
+  for (final m in extraPhoneEvents)
+    if (m.eventActorId != null) m.eventActorId!,
+};
 
     // Drop superseded legacy marker messages if a fresher group_event or
     // privacy_settings notice exists for that same peer.
