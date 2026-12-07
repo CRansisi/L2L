@@ -2,8 +2,11 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../core/constants/app_strings.dart';
+import '../../core/router/route_names.dart';
+import '../../data/l2l_repository.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/utils/document_service.dart';
 import '../../core/utils/phone_countries.dart';
@@ -530,6 +533,69 @@ class _MessageBubbleState extends State<MessageBubble> {
                                 enableMentions: widget.isGroup,
                                 selectable: !widget.selectionMode &&
                                     widget.onLongPress == null,
+                              )
+                            else if ((message.originalText ?? message.text)
+                                    .contains('/join/') &&
+                                L2LRepository.extractInviteToken(
+                                      message.originalText ?? message.text,
+                                    ) !=
+                                    null)
+                              Builder(
+                                builder: (context) {
+                                  final raw =
+                                      message.originalText ?? message.text;
+                                  final token =
+                                      L2LRepository.extractInviteToken(raw)!;
+                                  final urlMatch = RegExp(r'https?://\S+')
+                                      .firstMatch(raw);
+                                  final prefix = urlMatch == null
+                                      ? raw
+                                      : raw.substring(0, urlMatch.start);
+                                  final urlText = urlMatch?.group(0) ?? '';
+                                  final suffix = urlMatch == null
+                                      ? ''
+                                      : raw.substring(urlMatch.end);
+                                  return Text.rich(
+                                    TextSpan(
+                                      style: bodyStyle,
+                                      children: [
+                                        if (prefix.isNotEmpty)
+                                          TextSpan(text: prefix),
+                                        if (urlText.isNotEmpty)
+                                          WidgetSpan(
+                                            alignment:
+                                                PlaceholderAlignment.baseline,
+                                            baseline: TextBaseline.alphabetic,
+                                            child: MouseRegion(
+                                              cursor: SystemMouseCursors.click,
+                                              child: GestureDetector(
+                                                onTap: () => context.push(
+                                                  RouteNames.joinGroup
+                                                      .replaceFirst(
+                                                    ':token',
+                                                    Uri.encodeComponent(token),
+                                                  ),
+                                                ),
+                                                child: Text(
+                                                  urlText,
+                                                  style: bodyStyle?.copyWith(
+                                                    color:
+                                                        AppColors.primaryDeep,
+                                                    decoration: TextDecoration
+                                                        .underline,
+                                                    decorationColor:
+                                                        AppColors.primaryDeep,
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        if (suffix.isNotEmpty)
+                                          TextSpan(text: suffix),
+                                      ],
+                                    ),
+                                  );
+                                },
                               )
                             else
                               IgnorePointer(
