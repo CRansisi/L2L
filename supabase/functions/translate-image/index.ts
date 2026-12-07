@@ -5,6 +5,8 @@ const LANGUAGE_NAMES: Record<string, string> = {
   en: "English",
   si: "Sinhala (සිංහල)",
   ta: "Tamil (தமிழ்)",
+  "si-Latn": "Singlish (Sinhala written naturally in Roman/Latin script)",
+  "ta-Latn": "Tanglish (Sri Lankan Tamil written naturally in Roman/Latin script)",
 };
 
 const SYSTEM_INSTRUCTION =
@@ -69,7 +71,7 @@ Deno.serve(handle(async (req) => {
   if (!rawBase64) {
     throw new HttpError(400, "missing_image");
   }
-  if (!["en", "si", "ta"].includes(targetLanguage)) {
+  if (!["en", "si", "ta", "si-Latn", "ta-Latn"].includes(targetLanguage)) {
     throw new HttpError(400, "invalid_target_language");
   }
 

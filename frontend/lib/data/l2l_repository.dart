@@ -2399,31 +2399,68 @@ final avatarOverrides = initial[4];
     };
     final events = secondary[2] as List<Message>;
 
-    final result = <Message>[];
+    // Pre-decrypt and pre-translate any E2EE rows in parallel so chats with
+    // multiple encrypted messages load in a single round-trip instead of N.
+    final e2eeResolved = <String, ({
+      String original,
+      bool decrypted,
+      ({String text, String lang, bool ambiguous})? translation,
+    })>{};
+    final e2eeFutures = <Future<void>>[];
     for (final dynamic r in rows) {
       final row = r as Map<String, dynamic>;
-      final mine = row['sender_id'] == userId;
       final deleted = row['deleted_at'] != null;
       final rawOriginal = row['original_text'] as String;
-      final isE2ee = !deleted && E2eeService.isEncrypted(rawOriginal);
-      String original = rawOriginal;
-      bool e2eeDecrypted = false;
-      bool e2eeFailedDecrypt = false;
-      if (isE2ee) {
+      if (deleted || !E2eeService.isEncrypted(rawOriginal)) continue;
+      final rowId = row['id'] as String;
+      final mine = row['sender_id'] == userId;
+      e2eeFutures.add(() async {
         final dec = userId == null
             ? null
             : await E2eeService.instance.decryptEnvelope(
                 userId: userId!,
                 envelope: rawOriginal,
               );
-        if (dec != null) {
-          original = dec;
-          e2eeDecrypted = true;
-        } else {
-          original = '🔒 Encrypted message';
-          e2eeFailedDecrypt = true;
+        if (dec == null) {
+          e2eeResolved[rowId] = (
+            original: '🔒 Encrypted message',
+            decrypted: false,
+            translation: null,
+          );
+          return;
         }
-      }
+        ({String text, String lang, bool ambiguous})? eph;
+        if (!mine) {
+          eph = await _translateEphemeral(
+            messageId: rowId,
+            plaintext: dec,
+            targetLanguage: lang,
+            translationStyle: style,
+          );
+        }
+        e2eeResolved[rowId] = (
+          original: dec,
+          decrypted: true,
+          translation: eph,
+        );
+      }());
+    }
+    if (e2eeFutures.isNotEmpty) {
+      await Future.wait(e2eeFutures);
+    }
+
+    final result = <Message>[];
+    for (final dynamic r in rows) {
+      final row = r as Map<String, dynamic>;
+      final mine = row['sender_id'] == userId;
+      final deleted = row['deleted_at'] != null;
+      final rawOriginal = row['original_text'] as String;
+      final rowId = row['id'] as String;
+      final e2eeData = e2eeResolved[rowId];
+      final isE2ee = e2eeData != null;
+      final original = isE2ee ? e2eeData.original : rawOriginal;
+      final e2eeDecrypted = isE2ee && e2eeData.decrypted;
+      final e2eeFailedDecrypt = isE2ee && !e2eeData.decrypted;
       final revision = row['revision'] as int;
       final translations =
           (row['message_translations'] as List?)?.cast<Map<String, dynamic>>() ??
@@ -2443,12 +2480,7 @@ final avatarOverrides = initial[4];
       var ambiguityDetected = tr?['ambiguity_detected'] == true;
 
       if (isE2ee && e2eeDecrypted && !mine) {
-        final eph = await _translateEphemeral(
-          messageId: row['id'] as String,
-          plaintext: original,
-          targetLanguage: lang,
-          translationStyle: style,
-        );
+        final eph = e2eeData.translation;
         if (eph != null) {
           translated = eph.text;
           completed = true;

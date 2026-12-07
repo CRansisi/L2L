@@ -26,7 +26,7 @@ Deno.serve(handle(async (req) => {
   if (!text) {
     throw new HttpError(400, "empty_text");
   }
-  if (!["en", "si", "ta"].includes(targetLanguage)) {
+  if (!["en", "si", "ta", "si-Latn", "ta-Latn"].includes(targetLanguage)) {
     throw new HttpError(400, "invalid_target_language");
   }
 
