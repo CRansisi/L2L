@@ -16,6 +16,7 @@ import '../../providers/storage_provider.dart';
 import '../../shared/widgets/app_avatar.dart';
 import 'forward_target_sheet.dart';
 import 'photo_send_preview_screen.dart';
+import 'photo_translation_sheet.dart';
 
 enum _ViewerMenuAction {
   edit,
@@ -601,6 +602,21 @@ class _PhotoViewerScreenState extends ConsumerState<PhotoViewerScreen> {
               ],
             ),
             actions: [
+              IconButton(
+                tooltip: 'Translate text in photo',
+                onPressed: _busy
+                    ? null
+                    : () => showPhotoTranslationSheet(
+                          context,
+                          ref: ref,
+                          imageUrl: _current.imageUrl,
+                          conversationId: _current.chatId,
+                          cacheKey: _current.attachmentId ??
+                              _current.messageId ??
+                              _current.imageUrl.hashCode.toString(),
+                        ),
+                icon: const Icon(Icons.translate),
+              ),
               IconButton(
                 tooltip: AppStrings.download,
                 onPressed: _busy ? null : _download,

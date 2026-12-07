@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/constants/app_strings.dart';
 import '../../core/theme/app_colors.dart';
@@ -9,6 +10,7 @@ import '../../core/utils/phone_countries.dart';
 import '../../models/message.dart';
 import '../../shared/widgets/app_avatar.dart';
 import 'mention_text.dart';
+import 'photo_translation_sheet.dart';
 import 'photo_viewer_screen.dart';
 import 'translated_text.dart';
 
@@ -408,7 +410,7 @@ class _MessageBubbleState extends State<MessageBubble> {
                         else ...[
                           if (message.attachmentUrl != null &&
                               (message.attachmentMimeType ?? '')
-                                  .startsWith('image/'))
+                                  .startsWith('image/')) ...[
                             _MessageImageAttachment(
                               url: message.attachmentUrl!,
                               title: message.attachmentFileName ?? '',
@@ -434,7 +436,63 @@ class _MessageBubbleState extends State<MessageBubble> {
                                               ),
                                             ),
                                           )),
-                            )
+                            ),
+                            if (!widget.selectionMode)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 5),
+                                child: Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: Consumer(
+                                    builder: (context, ref, _) => InkWell(
+                                      borderRadius: BorderRadius.circular(12),
+                                      onTap: () => showPhotoTranslationSheet(
+                                        context,
+                                        ref: ref,
+                                        imageUrl: message.attachmentUrl!,
+                                        mimeType: message.attachmentMimeType,
+                                        cacheKey: message.attachmentId ??
+                                            message.id,
+                                      ),
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 8,
+                                          vertical: 4,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: AppColors.mainSurface
+                                              .withValues(alpha: 0.72),
+                                          borderRadius:
+                                              BorderRadius.circular(12),
+                                          border: Border.all(
+                                            color: AppColors.primaryDeep
+                                                .withValues(alpha: 0.28),
+                                          ),
+                                        ),
+                                        child: const Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Icon(
+                                              Icons.translate,
+                                              size: 13,
+                                              color: AppColors.primaryDeep,
+                                            ),
+                                            SizedBox(width: 4),
+                                            Text(
+                                              'Translate photo',
+                                              style: TextStyle(
+                                                fontSize: 11,
+                                                fontWeight: FontWeight.w600,
+                                                color: AppColors.primaryDeep,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ]
                           else if (message.attachmentUrl != null)
                             _MessageDocumentAttachment(
                               fileName:
