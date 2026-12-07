@@ -334,19 +334,47 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text(AppStrings.removeMember),
+        backgroundColor: AppColors.mainSurface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(24),
+        ),
+        titlePadding: const EdgeInsets.fromLTRB(24, 22, 24, 10),
+        contentPadding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
+        actionsPadding: const EdgeInsets.fromLTRB(16, 4, 20, 16),
+        title: Text(
+          AppStrings.removeMember,
+          style: Theme.of(dialogContext).textTheme.titleLarge?.copyWith(
+                fontSize: 20,
+                fontWeight: FontWeight.w500,
+                color: AppColors.textPrimary,
+              ),
+        ),
         content: Text(
           AppStrings.removeMemberConfirm.replaceFirst('{name}', member.name),
+          style: Theme.of(dialogContext).textTheme.bodyMedium?.copyWith(
+                color: AppColors.textSecondary,
+              ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text(AppStrings.cancel),
+            child: const Text(
+              AppStrings.cancel,
+              style: TextStyle(
+                color: AppColors.primary,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
           ),
-          FilledButton(
-            style: FilledButton.styleFrom(minimumSize: const Size(64, 40)),
+          TextButton(
             onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text(AppStrings.removeMember),
+            child: const Text(
+              AppStrings.removeMember,
+              style: TextStyle(
+                color: AppColors.error,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
           ),
         ],
       ),
@@ -540,17 +568,47 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text(AppStrings.clearChat),
-        content: const Text(AppStrings.clearChatConfirm),
+        backgroundColor: AppColors.mainSurface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(24),
+        ),
+        titlePadding: const EdgeInsets.fromLTRB(24, 22, 24, 10),
+        contentPadding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
+        actionsPadding: const EdgeInsets.fromLTRB(16, 4, 20, 16),
+        title: Text(
+          AppStrings.clearChat,
+          style: Theme.of(dialogContext).textTheme.titleLarge?.copyWith(
+                fontSize: 20,
+                fontWeight: FontWeight.w500,
+                color: AppColors.textPrimary,
+              ),
+        ),
+        content: Text(
+          AppStrings.clearChatConfirm,
+          style: Theme.of(dialogContext).textTheme.bodyMedium?.copyWith(
+                color: AppColors.textSecondary,
+              ),
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text(AppStrings.cancel),
+            child: const Text(
+              AppStrings.cancel,
+              style: TextStyle(
+                color: AppColors.primary,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
           ),
-          FilledButton(
-            style: FilledButton.styleFrom(minimumSize: const Size(64, 40)),
+          TextButton(
             onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text(AppStrings.clearChat),
+            child: const Text(
+              AppStrings.clearChat,
+              style: TextStyle(
+                color: AppColors.error,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
           ),
         ],
       ),
@@ -683,17 +741,47 @@ class _GroupInfoScreenState extends ConsumerState<GroupInfoScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text(AppStrings.exitGroup),
-        content: const Text(AppStrings.exitGroupConfirm),
+        backgroundColor: AppColors.mainSurface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(24),
+        ),
+        titlePadding: const EdgeInsets.fromLTRB(24, 22, 24, 10),
+        contentPadding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
+        actionsPadding: const EdgeInsets.fromLTRB(16, 4, 20, 16),
+        title: Text(
+          AppStrings.exitGroup,
+          style: Theme.of(dialogContext).textTheme.titleLarge?.copyWith(
+                fontSize: 20,
+                fontWeight: FontWeight.w500,
+                color: AppColors.textPrimary,
+              ),
+        ),
+        content: Text(
+          AppStrings.exitGroupConfirm,
+          style: Theme.of(dialogContext).textTheme.bodyMedium?.copyWith(
+                color: AppColors.textSecondary,
+              ),
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text(AppStrings.cancel),
+            child: const Text(
+              AppStrings.cancel,
+              style: TextStyle(
+                color: AppColors.primary,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
           ),
-          FilledButton(
-            style: FilledButton.styleFrom(minimumSize: const Size(64, 40)),
+          TextButton(
             onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text(AppStrings.exitGroup),
+            child: const Text(
+              AppStrings.exitGroup,
+              style: TextStyle(
+                color: AppColors.error,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
           ),
         ],
       ),

@@ -9,6 +9,8 @@ import 'package:bhasha_bridge/data/l2l_repository.dart';
 import 'package:bhasha_bridge/features/chat/chat_app_bar.dart';
 import 'package:bhasha_bridge/features/chat/chat_screen.dart';
 import 'package:bhasha_bridge/features/chat/message_bubble.dart';
+import 'package:bhasha_bridge/features/contacts/contact_tile.dart';
+import 'package:bhasha_bridge/features/home/chat_list_tile.dart';
 import 'package:bhasha_bridge/features/home/filter_chips.dart';
 import 'package:bhasha_bridge/features/home/home_screen.dart';
 import 'package:bhasha_bridge/features/settings/camera_capture_screen.dart';
@@ -26,10 +28,12 @@ import 'package:bhasha_bridge/features/settings/storage_screen.dart';
 import 'package:bhasha_bridge/models/app_settings.dart';
 import 'package:bhasha_bridge/models/chat.dart';
 import 'package:bhasha_bridge/models/chat_storage_info.dart';
+import 'package:bhasha_bridge/models/contact.dart';
 import 'package:bhasha_bridge/models/message.dart';
 import 'package:bhasha_bridge/models/user_profile.dart';
 import 'package:bhasha_bridge/providers/backend_providers.dart';
 import 'package:bhasha_bridge/providers/chats_provider.dart';
+import 'package:bhasha_bridge/providers/contacts_provider.dart';
 import 'package:bhasha_bridge/providers/filter_provider.dart';
 import 'package:bhasha_bridge/providers/profile_provider.dart';
 import 'package:bhasha_bridge/providers/settings_provider.dart';
@@ -58,6 +62,14 @@ class _FakeChatsNotifier extends ChatsNotifier {
 
   @override
   List<Chat> build() => initial;
+}
+
+class _FakeContactsNotifier extends ContactsNotifier {
+  _FakeContactsNotifier(this.initial);
+  final List<Contact> initial;
+
+  @override
+  List<Contact> build() => initial;
 }
 
 class _FakeProfileNotifier extends ProfileNotifier {
@@ -1296,6 +1308,121 @@ void main() {
       await tester.tap(find.widgetWithText(TextButton, 'Delete group'));
       await tester.pumpAndSettle();
       expect(container.read(chatsProvider), isEmpty);
+    });
+
+    testWidgets(
+        'HomeScreen search includes app contacts not in home chats and avoids duplicating active chat contacts',
+        (tester) async {
+      const chats = [
+        Chat(
+          id: 'c1',
+          name: 'Amaya',
+          otherUserId: 'u-amaya',
+          lastMessage: 'Hello',
+        ),
+      ];
+      const contacts = [
+        Contact(id: 'u-amaya', name: 'Amaya'),
+        Contact(id: 'u-kasun', name: 'Kasun Perera'),
+      ];
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            chatsProvider.overrideWith(() => _FakeChatsNotifier(chats)),
+            contactsProvider.overrideWith(
+              () => _FakeContactsNotifier(contacts),
+            ),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.light,
+            home: const HomeScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Initially only Home chat Amaya appears (not Kasun).
+      expect(find.text('Amaya'), findsOneWidget);
+      expect(find.text('Kasun Perera'), findsNothing);
+      expect(find.text('Contacts on Link2Lanka'), findsNothing);
+
+      // Searching for Kasun shows him under "Contacts on Link2Lanka" instead of "No results".
+      await tester.enterText(find.byType(TextField), 'Kasun');
+      await tester.pumpAndSettle();
+      expect(find.text('Contacts on Link2Lanka'), findsOneWidget);
+      expect(find.text('Kasun Perera'), findsOneWidget);
+      expect(find.text(AppStrings.noResults), findsNothing);
+
+      // Searching for Amaya shows her existing Home chat once without duplicating her under Contacts.
+      await tester.enterText(find.byType(TextField), 'Amaya');
+      await tester.pumpAndSettle();
+      expect(find.byType(ChatListTile), findsOneWidget);
+      expect(find.byType(ContactTile), findsNothing);
+      expect(find.text('Contacts on Link2Lanka'), findsNothing);
+    });
+
+    test('sortChatsWithPins keeps empty chats below chats with messages', () {
+      final earlier = DateTime(2026, 12, 7, 10, 0);
+      final later = DateTime(2026, 12, 7, 15, 0);
+      final sorted = ChatsNotifier.sortForTest(
+        [
+          const Chat(id: 'empty-new', name: 'New Contact'),
+          Chat(id: 'c1', name: 'Old Chat', lastMessage: 'Hi', lastMessageAt: earlier),
+          Chat(id: 'c2', name: 'Recent Chat', lastMessage: 'Hey', lastMessageAt: later),
+        ],
+        const [],
+      );
+      expect(sorted.map((c) => c.id), ['c2', 'c1', 'empty-new']);
+    });
+
+    testWidgets(
+        'Direct ChatAppBar displays formatted phone number instead of Language label',
+        (tester) async {
+      const directChat = Chat(
+        id: 'd-phone',
+        name: 'Nirman',
+        otherUserId: 'u-nirman',
+        otherUserPhone: '+94762069840',
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            chatsProvider.overrideWith(() => _FakeChatsNotifier([directChat])),
+            messagesProvider.overrideWith(
+              () => _FakeMessagesNotifier(const []),
+            ),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.light,
+            home: const ChatScreen(chatId: 'd-phone'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.descendant(
+          of: find.byType(ChatAppBar),
+          matching: find.text('Nirman'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byType(ChatAppBar),
+          matching: find.text('+94 762069840'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byType(ChatAppBar),
+          matching: find.textContaining(AppStrings.languageLabel),
+        ),
+        findsNothing,
+      );
     });
   });
 }

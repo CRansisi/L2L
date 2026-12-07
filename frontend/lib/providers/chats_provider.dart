@@ -157,6 +157,7 @@ class ChatsNotifier extends Notifier<List<Chat>> {
   static final Map<String, List<Chat>> _memoryCacheByUser = {};
   Timer? _debounce;
   final Set<String> _clearedIds = {};
+  final Set<String> _unmessagedDirectIds = {};
   List<Chat> _all = const [];
   bool _initialLoaded = false;
   bool _isLoading = false;
@@ -205,6 +206,17 @@ class ChatsNotifier extends Notifier<List<Chat>> {
     _debounce = Timer(const Duration(milliseconds: 800), refresh);
   }
 
+  /// Keeps a newly opened empty direct chat hidden from the Home page until a
+  /// real message arrives so browsing contacts without chatting won't bump it
+  /// onto the Home list.
+  void trackUnmessagedDirectChat(String chatId) {
+    final source = _all.isNotEmpty ? _all : state;
+    if (source.any((c) => c.id == chatId)) {
+      return;
+    }
+    _unmessagedDirectIds.add(chatId);
+  }
+
   Future<void> refresh() async {
     final repo = ref.read(repositoryProvider);
     if (repo == null || !repo.isSignedIn) {
@@ -236,6 +248,16 @@ class ChatsNotifier extends Notifier<List<Chat>> {
 
       final filtered = <Chat>[];
       for (final chat in fetched) {
+        final hasRealMessage = chat.lastMessageAt != null ||
+            (chat.lastMessage?.trim().isNotEmpty ?? false) ||
+            chat.unreadCount > 0;
+        if (!chat.isGroup) {
+          if (hasRealMessage) {
+            _unmessagedDirectIds.remove(chat.id);
+          } else if (_unmessagedDirectIds.contains(chat.id)) {
+            continue;
+          }
+        }
         final deletedAt = deletedAtMap[chat.id];
         if (deletedAt != null &&
             chat.unreadCount == 0 &&
@@ -330,15 +352,34 @@ class ChatsNotifier extends Notifier<List<Chat>> {
     }
   }
 
+  static List<Chat> sortForTest(List<Chat> list, List<String> pinnedOrder) =>
+      _sortWithPins(list, pinnedOrder);
+
   static List<Chat> _sortWithPins(List<Chat> list, List<String> pinnedOrder) {
     final pinRank = <String, int>{
       for (var i = 0; i < pinnedOrder.length; i++) pinnedOrder[i]: i,
+    };
+    final indexRank = <String, int>{
+      for (var i = 0; i < list.length; i++) list[i].id: i,
     };
     final pinned = list.where((c) => c.isPinned).toList()
       ..sort(
         (a, b) => (pinRank[a.id] ?? 1 << 20).compareTo(pinRank[b.id] ?? 1 << 20),
       );
-    final others = list.where((c) => !c.isPinned).toList();
+    final others = list.where((c) => !c.isPinned).toList()
+      ..sort((a, b) {
+        final aAt = a.lastMessageAt;
+        final bAt = b.lastMessageAt;
+        if (aAt != null && bAt != null) {
+          final cmp = bAt.compareTo(aAt);
+          if (cmp != 0) return cmp;
+        } else if (aAt != null) {
+          return -1;
+        } else if (bAt != null) {
+          return 1;
+        }
+        return (indexRank[a.id] ?? 0).compareTo(indexRank[b.id] ?? 0);
+      });
     return [...pinned, ...others];
   }
 

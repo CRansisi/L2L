@@ -58,6 +58,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   Message? _replyTo;
   bool _isActiveMember = true;
   ConversationDetails? _details;
+  DirectContactInfo? _directContactInfo;
   DirectBlockStatus _blockStatus = const DirectBlockStatus();
   bool _unblocking = false;
   final Set<String> _selectedIds = <String>{};
@@ -274,9 +275,19 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       final active = results[0] as bool;
       final details = results[1] as ConversationDetails?;
       final blockStatus = results[2] as DirectBlockStatus;
+      DirectContactInfo? directInfo = _directContactInfo;
+      if (!(details?.isGroup ?? false)) {
+        try {
+          directInfo = await repo.fetchDirectContactInfo(widget.chatId);
+        } catch (_) {}
+      }
+      if (!mounted) {
+        return;
+      }
       setState(() {
         _isActiveMember = active;
         _details = details;
+        _directContactInfo = directInfo;
         _blockStatus = blockStatus;
         if (!_isActiveMember || _blockStatus.isBlocked) {
           _replyTo = null;
@@ -1589,10 +1600,34 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         AppLanguages.byCode(chatOverrideLangCode) ?? profile?.preferredLanguage;
     final language = effectiveLanguage?.nativeName ?? AppStrings.languageLabel;
     final isGroup = chat?.isGroup ?? _details?.isGroup ?? false;
-    final chatName = chat?.name ?? _details?.name ?? '';
-    final chatPhoto = chat?.photoPath ?? _details?.avatarUrl;
+    final chatName = (chat?.name ?? '').trim().isNotEmpty
+        ? chat!.name
+        : ((_details?.name ?? '').trim().isNotEmpty
+            ? _details!.name
+            : (_directContactInfo?.name ?? ''));
+    final chatPhoto =
+        chat?.photoPath ?? _details?.avatarUrl ?? _directContactInfo?.avatarUrl;
     final currentUserId = ref.watch(sessionUserIdProvider).valueOrNull ??
         ref.watch(repositoryProvider)?.userId;
+    final rawPeerPhone = !isGroup
+        ? ((chat?.otherUserPhone ?? '').trim().isNotEmpty
+            ? chat!.otherUserPhone!.trim()
+            : ((_directContactInfo?.phone ?? '').trim().isNotEmpty
+                ? _directContactInfo!.phone!.trim()
+                : ((_directContactInfo?.profilePhone ?? '').trim().isNotEmpty
+                    ? _directContactInfo!.profilePhone!.trim()
+                    : (messages
+                            .where(
+                              (m) =>
+                                  !m.isOutgoing &&
+                                  (m.senderPhone ?? '').trim().isNotEmpty,
+                            )
+                            .map((m) => m.senderPhone!.trim())
+                            .firstOrNull ??
+                        ''))))
+        : '';
+    final formattedPeerPhone =
+        rawPeerPhone.isEmpty ? '' : PhoneCountries.formatDisplay(rawPeerPhone);
     final groupMembers =
         isGroup
             ? (ref.watch(groupMembersProvider(widget.chatId)).valueOrNull ??
@@ -1633,7 +1668,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               currentUserId: currentUserId,
               currentUserName: profile?.name,
             )
-            : '${AppStrings.languageLabel}: $language';
+            : (formattedPeerPhone.isNotEmpty ? formattedPeerPhone : null);
     final showLoadEarlier = notifier.hasMore && messages.isNotEmpty;
     final headerCount = showLoadEarlier ? 1 : 0;
     final visibleIds =
