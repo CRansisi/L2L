@@ -3,6 +3,16 @@ import 'dart:typed_data';
 /// Maximum file size permitted by the Supabase `attachments` bucket (10 MiB).
 const int maxDocumentAttachmentBytes = 10 * 1024 * 1024;
 
+/// Thrown when the user picks a document larger than [maxDocumentAttachmentBytes].
+class DocumentTooLargeException implements Exception {
+  const DocumentTooLargeException();
+}
+
+/// Thrown when the current platform cannot open a native document picker.
+class DocumentPickerUnsupportedException implements Exception {
+  const DocumentPickerUnsupportedException();
+}
+
 /// A document selected by the user to attach and send in a chat message.
 class PickedDocument {
   const PickedDocument({
