@@ -1275,15 +1275,27 @@ void main() {
       expect(container.read(chatsProvider).first.isMuted, isTrue);
       expect(find.byIcon(Icons.notifications_off_outlined), findsOneWidget);
 
-      // Select Amaya and Delete -> confirms and removes from list.
+      // Select Amaya (personal chat) -> shows "Delete this chat?" and red "Delete chat".
       await tester.longPress(find.text('Amaya'));
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip(AppStrings.delete));
       await tester.pumpAndSettle();
       expect(find.text('Delete this chat?'), findsOneWidget);
-      await tester.tap(find.widgetWithText(FilledButton, AppStrings.delete));
+      expect(find.text('Also leave group'), findsNothing);
+      await tester.tap(find.widgetWithText(TextButton, 'Delete chat'));
       await tester.pumpAndSettle();
       expect(container.read(chatsProvider).map((c) => c.id), ['c2']);
+
+      // Select LingoNex (group chat) -> shows "Delete this group?", "Also leave group", and "Delete group".
+      await tester.longPress(find.text('LingoNex'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip(AppStrings.delete));
+      await tester.pumpAndSettle();
+      expect(find.text('Delete this group?'), findsOneWidget);
+      expect(find.text('Also leave group'), findsOneWidget);
+      await tester.tap(find.widgetWithText(TextButton, 'Delete group'));
+      await tester.pumpAndSettle();
+      expect(container.read(chatsProvider), isEmpty);
     });
   });
 }

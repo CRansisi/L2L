@@ -1703,45 +1703,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           children: [
             if (_selectionBusy) const LinearProgressIndicator(),
             if (pinnedMessage != null)
-              Material(
-                color: AppColors.secondarySurface,
-                child: InkWell(
-                  onTap: () => _jumpToMessage(pinnedMessage.id, messages),
-                  child: Container(
-                    padding: const EdgeInsets.fromLTRB(14, 8, 6, 8),
-                    decoration: const BoxDecoration(
-                      border: Border(
-                        bottom: BorderSide(color: AppColors.border),
-                      ),
-                    ),
-                    child: Row(
-                      children: [
-                        const Icon(
-                          Icons.push_pin,
-                          size: 16,
-                          color: AppColors.primary,
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            pinnedMessage.text,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context).textTheme.bodySmall
-                                ?.copyWith(color: AppColors.textPrimary),
-                          ),
-                        ),
-                        IconButton(
-                          tooltip: 'Unpin',
-                          visualDensity: VisualDensity.compact,
-                          onPressed: () => _togglePinMessage(pinnedMessage),
-                          icon: const Icon(Icons.close, size: 18),
-                        ),
-                      ],
-                    ),
-
-                  ),
-                ),
+              _PinnedMessageBanner(
+                message: pinnedMessage,
+                onTap: () => _jumpToMessage(pinnedMessage.id, messages),
+                onUnpin: () => _togglePinMessage(pinnedMessage),
               ),
             Expanded(
               child: messages.isEmpty && !isTyping
@@ -2506,7 +2471,19 @@ class _AddPhoneContactDialogState extends State<_AddPhoneContactDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Add contact'),
+      backgroundColor: AppColors.mainSurface,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+      titlePadding: const EdgeInsets.fromLTRB(24, 22, 24, 14),
+      contentPadding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+      actionsPadding: const EdgeInsets.fromLTRB(16, 6, 20, 16),
+      title: Text(
+        'Add contact',
+        style: Theme.of(context).textTheme.titleLarge?.copyWith(
+              fontSize: 20,
+              fontWeight: FontWeight.w500,
+              color: AppColors.textPrimary,
+            ),
+      ),
       content: SizedBox(
         width: 300,
         child: Column(
@@ -2515,11 +2492,14 @@ class _AddPhoneContactDialogState extends State<_AddPhoneContactDialog> {
           children: [
             TextField(
               controller: _controller,
-              decoration: const InputDecoration(labelText: AppStrings.name),
+              decoration: const InputDecoration(
+                labelText: AppStrings.name,
+                isDense: true,
+              ),
               autofocus: true,
             ),
             if (widget.formattedPhone.isNotEmpty) ...[
-              const SizedBox(height: 12),
+              const SizedBox(height: 10),
               Text(
                 widget.formattedPhone,
                 style: Theme.of(context).textTheme.bodyMedium?.copyWith(
@@ -2533,16 +2513,177 @@ class _AddPhoneContactDialogState extends State<_AddPhoneContactDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
-          child: const Text(AppStrings.cancel),
+          child: const Text(
+            AppStrings.cancel,
+            style: TextStyle(
+              color: AppColors.primary,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
         ),
-        FilledButton(
+        TextButton(
           onPressed: () {
             final v = _controller.text.trim();
             Navigator.pop(context, v.isEmpty ? widget.initialName : v);
           },
-          child: const Text(AppStrings.save),
+          child: const Text(
+            AppStrings.save,
+            style: TextStyle(
+              color: AppColors.primary,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
         ),
       ],
+    );
+  }
+}
+
+class _PinnedMessageBanner extends StatelessWidget {
+  const _PinnedMessageBanner({
+    required this.message,
+    required this.onTap,
+    required this.onUnpin,
+  });
+
+  final Message message;
+  final VoidCallback onTap;
+  final VoidCallback onUnpin;
+
+  Widget _buildThumbnail(String url) {
+    Widget img;
+    if (url.startsWith('data:')) {
+      final comma = url.indexOf(',');
+      if (comma != -1) {
+        img = Image.memory(
+          base64Decode(url.substring(comma + 1)),
+          width: 40,
+          height: 40,
+          fit: BoxFit.cover,
+          errorBuilder: (_, __, ___) => const Icon(
+            Icons.photo_outlined,
+            size: 20,
+            color: AppColors.textSecondary,
+          ),
+        );
+      } else {
+        img = const Icon(
+          Icons.photo_outlined,
+          size: 20,
+          color: AppColors.textSecondary,
+        );
+      }
+    } else {
+      img = Image.network(
+        url,
+        width: 40,
+        height: 40,
+        fit: BoxFit.cover,
+        errorBuilder: (_, __, ___) => const Icon(
+          Icons.photo_outlined,
+          size: 20,
+          color: AppColors.textSecondary,
+        ),
+      );
+    }
+
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(6),
+      child: SizedBox(
+        width: 40,
+        height: 40,
+        child: img,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final mime = (message.attachmentMimeType ?? '').toLowerCase();
+    final isImage =
+        message.attachmentUrl != null && mime.startsWith('image/');
+    final isDocument = message.attachmentUrl != null && !isImage;
+    final rawText = message.text.trim();
+    final displayText = isImage
+        ? (rawText.isEmpty || rawText == '📷 Photo' ? 'Photo' : rawText)
+        : (isDocument
+            ? ((message.attachmentFileName ?? '').trim().isNotEmpty
+                ? message.attachmentFileName!.trim()
+                : 'Document')
+            : message.text);
+
+    return Material(
+      color: AppColors.mainSurface,
+      child: InkWell(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
+          decoration: const BoxDecoration(
+            border: Border(
+              bottom: BorderSide(color: AppColors.border),
+            ),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 32,
+                height: 32,
+                decoration: BoxDecoration(
+                  color: AppColors.secondarySurface,
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                alignment: Alignment.center,
+                child: const Icon(
+                  Icons.push_pin_outlined,
+                  size: 18,
+                  color: AppColors.primary,
+                ),
+              ),
+              const SizedBox(width: 10),
+              if (isImage) ...[
+                const Icon(
+                  Icons.photo_outlined,
+                  size: 16,
+                  color: AppColors.textSecondary,
+                ),
+                const SizedBox(width: 5),
+              ] else if (isDocument) ...[
+                const Icon(
+                  Icons.description_outlined,
+                  size: 16,
+                  color: AppColors.textSecondary,
+                ),
+                const SizedBox(width: 5),
+              ],
+              Expanded(
+                child: Text(
+                  displayText,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        fontSize: 13.5,
+                        color: AppColors.textPrimary,
+                      ),
+                ),
+              ),
+              if (isImage && message.attachmentUrl != null) ...[
+                const SizedBox(width: 8),
+                _buildThumbnail(message.attachmentUrl!),
+              ],
+              IconButton(
+                tooltip: 'Unpin',
+                visualDensity: VisualDensity.compact,
+                onPressed: onUnpin,
+                icon: const Icon(
+                  Icons.close,
+                  size: 18,
+                  color: AppColors.textSecondary,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

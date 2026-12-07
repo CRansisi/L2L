@@ -394,13 +394,28 @@ class ChatsNotifier extends Notifier<List<Chat>> {
   }
 
   /// Clears history and removes selected chats from the chat list until a new
-  /// message arrives.
-  Future<void> deleteChats(Set<String> chatIds) async {
+  /// message arrives. When [leaveGroups] is true, exits selected group chats.
+  Future<void> deleteChats(
+    Set<String> chatIds, {
+    bool leaveGroups = false,
+  }) async {
     if (chatIds.isEmpty) {
       return;
     }
     final repo = ref.read(repositoryProvider);
     final uid = repo?.userId;
+    final source = _all.isNotEmpty ? _all : state;
+
+    if (leaveGroups && repo != null && uid != null) {
+      for (final chat in source) {
+        if (chatIds.contains(chat.id) && chat.isGroup) {
+          try {
+            await repo.groupRemove(chat.id, uid);
+          } catch (_) {}
+        }
+      }
+    }
+
     final deletedMap = Map<String, DateTime>.from(
       await LocalPreferences.loadDeletedChatTimestamps(userId: uid),
     );
@@ -421,7 +436,6 @@ class ChatsNotifier extends Notifier<List<Chat>> {
       } catch (_) {}
     }
 
-    final source = _all.isNotEmpty ? _all : state;
     _all = source.where((chat) => !chatIds.contains(chat.id)).toList();
     state = _all;
   }

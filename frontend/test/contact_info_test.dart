@@ -1916,6 +1916,55 @@ void main() {
       }
     },
   );
+
+  testWidgets(
+    'Pinned photo banner displays pin icon, Photo label, and right thumbnail',
+    (tester) async {
+      final repo = _FakeDirectRepo(
+        currentUserId: 'u1',
+        contactInfo: const DirectContactInfo(
+          conversationId: 'd1',
+          userId: 'u2',
+          name: 'Miruba',
+          profileName: 'Miruba',
+        ),
+      );
+      await repo.savePinnedMessageState(
+        conversationId: 'd1',
+        messageId: 'm-photo',
+        pinnedAt: DateTime(2026, 12, 7, 9, 23),
+        pinnedByName: 'You',
+      );
+
+      await tester.pumpWidget(
+        _wrapRouter(
+          repo: repo,
+          home: const ChatScreen(chatId: 'd1'),
+          initialMessages: [
+            Message(
+              id: 'm-photo',
+              text: '📷 Photo',
+              isOutgoing: true,
+              sequence: 1,
+              attachmentUrl:
+                  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
+              attachmentMimeType: 'image/png',
+              attachmentFileName: 'photo.png',
+              createdAt: DateTime(2026, 12, 7, 9, 23),
+            ),
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byIcon(Icons.push_pin_outlined), findsOneWidget);
+      expect(find.byIcon(Icons.photo_outlined), findsOneWidget);
+      expect(find.text('Photo'), findsOneWidget);
+      expect(find.byTooltip('Unpin'), findsOneWidget);
+      expect(find.byType(Image), findsAtLeastNWidgets(1));
+      expect(tester.takeException(), isNull);
+    },
+  );
 }
 
 class _RealRefreshChatsNotifier extends ChatsNotifier {
