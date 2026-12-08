@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../core/constants/app_limits.dart';
@@ -13,10 +14,10 @@ import '../../core/router/route_names.dart';
 import '../../core/theme/app_text_styles.dart';
 import '../../core/utils/phone_countries.dart';
 import '../../providers/backend_providers.dart';
-import '../../providers/onboarding_provider.dart';
 import '../../providers/profile_provider.dart';
 import '../../shared/widgets/app_text_field.dart';
 import '../../shared/widgets/primary_button.dart';
+import 'terms_acceptance_screen.dart';
 
 class OtpScreen extends ConsumerStatefulWidget {
   const OtpScreen({this.onCodeComplete, super.key});
@@ -127,9 +128,15 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
         avatarUrl: uploadedAvatarUrl,
         updateAvatar: uploadedAvatarUrl != null,
       );
+      final prefs = await SharedPreferences.getInstance();
+      final alreadyAccepted =
+          prefs.getBool(TermsAcceptanceScreen.acceptedPrefKey) == true;
       if (mounted) {
-        ref.read(onboardingProvider.notifier).complete();
-        context.go(RouteNames.contactsPermission);
+        context.go(
+          alreadyAccepted
+              ? RouteNames.contactsPermission
+              : RouteNames.termsAcceptance,
+        );
       }
     } on AuthException catch (e) {
       if (mounted) {

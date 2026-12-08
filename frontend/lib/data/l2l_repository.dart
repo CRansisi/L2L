@@ -193,16 +193,26 @@ class L2LRepository {
     );
   }
 
-  /// Sends a real 6-digit Email OTP via Supabase Auth (`signInWithOtp`).
-  /// Free, requires no billing/SMS gateway, and prevents impersonation by phone/name.
+  /// Sends a real Email OTP via Supabase Auth (`signInWithOtp`) after verifying
+  /// that [phone] is not already owned by a different email account.
   Future<void> sendEmailOtp({
     required String email,
     required String name,
     required String phone,
     required String languageCode,
-  }) {
-    return _client.auth.signInWithOtp(
-      email: email.trim().toLowerCase(),
+  }) async {
+    final normalizedEmail = email.trim().toLowerCase();
+    final availability = await _client.rpc(
+      'check_phone_email_availability',
+      params: {'p_phone': phone, 'p_email': normalizedEmail},
+    );
+    if (availability == 'phone_taken') {
+      throw const AuthException(
+        'This phone number is already registered with another account. Use the original email for this number.',
+      );
+    }
+    await _client.auth.signInWithOtp(
+      email: normalizedEmail,
       shouldCreateUser: true,
       data: {
         'display_name': name,
