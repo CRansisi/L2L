@@ -187,7 +187,7 @@ class _CreateAccountScreenState extends ConsumerState<CreateAccountScreen> {
               const SizedBox(height: 12),
               AppTextField(
                 controller: _emailController,
-                label: 'Email address (for 6-digit OTP)',
+                label: 'Email',
                 keyboardType: TextInputType.emailAddress,
                 validator: (value) => Validators.email(value ?? ''),
                 inputAction: TextInputAction.next,
