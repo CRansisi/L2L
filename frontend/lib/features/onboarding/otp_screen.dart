@@ -16,6 +16,7 @@ import '../../providers/backend_providers.dart';
 import '../../providers/onboarding_provider.dart';
 import '../../providers/profile_provider.dart';
 import '../../shared/widgets/app_text_field.dart';
+import '../../shared/widgets/primary_button.dart';
 
 class OtpScreen extends ConsumerStatefulWidget {
   const OtpScreen({this.onCodeComplete, super.key});
@@ -59,16 +60,23 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
 
   bool _verifying = false;
 
-  Future<void> _verify(String code) async {
-    if (code.length != AppLimits.otpDigits) {
+  Future<void> _verify(String code, {bool manualSubmit = false}) async {
+    final trimmed = code.trim();
+    final isEmailFlow = (ref.read(profileProvider)?.email ?? '').isNotEmpty;
+    final autoLength = isEmailFlow ? 8 : AppLimits.otpDigits;
+    if (!manualSubmit && trimmed.length != autoLength) {
       if (_errorText != null) {
         setState(() => _errorText = null);
       }
       return;
     }
+    if (trimmed.length < AppLimits.otpDigits) {
+      setState(() => _errorText = 'Enter the full verification code.');
+      return;
+    }
     final callback = widget.onCodeComplete;
     if (callback != null) {
-      callback(code);
+      callback(trimmed);
       return;
     }
     final repo = ref.read(repositoryProvider);
@@ -87,11 +95,11 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
     try {
       final email = (profile?.email ?? '').trim().toLowerCase();
       if (email.isNotEmpty) {
-        await repo.verifyEmailOtp(email: email, code: code);
+        await repo.verifyEmailOtp(email: email, code: trimmed);
       } else {
         await repo.verifyOtp(
           phone: PhoneCountries.toE164(profile?.phone ?? ''),
-          code: code,
+          code: trimmed,
         );
       }
 
@@ -198,34 +206,34 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
             const SizedBox(height: 12),
             Text(
               (ref.watch(profileProvider)?.email ?? '').isNotEmpty
-                  ? 'We sent a 6-digit verification code to ${ref.watch(profileProvider)!.email}. Enter it once to sign in on this device.'
+                  ? 'We sent a verification code to ${ref.watch(profileProvider)!.email}. Enter it once to sign in on this device.'
                   : '${AppStrings.otpHelp} ${PhoneCountries.formatDisplay(ref.watch(profileProvider)?.phone ?? '')}',
             ),
             const SizedBox(height: 24),
             AppTextField(
               controller: _codeController,
-              label: AppStrings.enterCode,
+              label: (ref.watch(profileProvider)?.email ?? '').isNotEmpty
+                  ? 'Enter verification code'
+                  : AppStrings.enterCode,
               keyboardType: TextInputType.number,
-              maxLength: AppLimits.otpDigits,
+              maxLength: (ref.watch(profileProvider)?.email ?? '').isNotEmpty
+                  ? 8
+                  : AppLimits.otpDigits,
               autofocus: true,
-              onChanged: _verify,
+              onChanged: (value) {
+                setState(() {});
+                _verify(value);
+              },
               inputFormatters: [FilteringTextInputFormatter.digitsOnly],
             ),
-            if (_verifying)
-              const Padding(
-                padding: EdgeInsets.only(top: 12),
-                child: Row(
-                  children: [
-                    SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    ),
-                    SizedBox(width: 10),
-                    Text('Verifying code...'),
-                  ],
-                ),
-              ),
+            const SizedBox(height: 12),
+            PrimaryButton(
+              label: _verifying ? 'Verifying...' : 'Verify',
+              onPressed: _verifying ||
+                      _codeController.text.trim().length < AppLimits.otpDigits
+                  ? null
+                  : () => _verify(_codeController.text, manualSubmit: true),
+            ),
             SizedBox(
               height: 48,
               child: Align(
