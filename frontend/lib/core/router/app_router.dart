@@ -14,6 +14,7 @@ import '../../features/onboarding/contacts_permission_screen.dart';
 import '../../features/onboarding/create_account_screen.dart';
 import '../../features/onboarding/otp_screen.dart';
 import '../../features/onboarding/splash_screen.dart';
+import '../../features/onboarding/terms_acceptance_screen.dart';
 import '../../features/settings/change_number_confirm_screen.dart';
 import '../../features/settings/change_number_input_screen.dart';
 import '../../features/settings/change_number_intro_screen.dart';
@@ -37,6 +38,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       final isOnboardingRoute = path == RouteNames.splash ||
           path == RouteNames.createAccount ||
           path == RouteNames.otp ||
+          path == RouteNames.termsAcceptance ||
           path == RouteNames.contactsPermission;
       if (!onboardingComplete && !isOnboardingRoute) {
         if (path.startsWith('/join/')) {
@@ -81,6 +83,10 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: RouteNames.otp,
         builder: (context, state) => const OtpScreen(),
+      ),
+      GoRoute(
+        path: RouteNames.termsAcceptance,
+        builder: (context, state) => const TermsAcceptanceScreen(),
       ),
       GoRoute(
         path: RouteNames.contactsPermission,

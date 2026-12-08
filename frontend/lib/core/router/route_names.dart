@@ -2,6 +2,7 @@ abstract final class RouteNames {
   static const splash = '/splash';
   static const createAccount = '/create-account';
   static const otp = '/otp';
+  static const termsAcceptance = '/terms-acceptance';
   static const contactsPermission = '/contacts-permission';
   static const home = '/home';
   static const contacts = '/contacts';
