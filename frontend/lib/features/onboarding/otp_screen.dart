@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../core/constants/app_limits.dart';
 import '../../core/constants/app_strings.dart';
@@ -11,6 +13,7 @@ import '../../core/router/route_names.dart';
 import '../../core/theme/app_text_styles.dart';
 import '../../core/utils/phone_countries.dart';
 import '../../providers/backend_providers.dart';
+import '../../providers/onboarding_provider.dart';
 import '../../providers/profile_provider.dart';
 import '../../shared/widgets/app_text_field.dart';
 
@@ -82,18 +85,51 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
       _errorText = null;
     });
     try {
-      await repo.verifyOtp(
-        phone: PhoneCountries.toE164(profile?.phone ?? ''),
-        code: code,
-      );
-      // Existing users may have a different name/language stored; apply the
-      // values they just entered.
+      final email = (profile?.email ?? '').trim().toLowerCase();
+      if (email.isNotEmpty) {
+        await repo.verifyEmailOtp(email: email, code: code);
+      } else {
+        await repo.verifyOtp(
+          phone: PhoneCountries.toE164(profile?.phone ?? ''),
+          code: code,
+        );
+      }
+
+      String? uploadedAvatarUrl;
+      final rawPhoto = profile?.photoPath;
+      if (rawPhoto != null && rawPhoto.startsWith('data:image/')) {
+        try {
+          final comma = rawPhoto.indexOf(',');
+          if (comma > 0) {
+            final mime = rawPhoto.substring(5, rawPhoto.indexOf(';'));
+            final bytes = base64Decode(rawPhoto.substring(comma + 1));
+            uploadedAvatarUrl = await repo.uploadAvatar(
+              bytes: bytes,
+              mimeType: mime,
+            );
+          }
+        } catch (_) {}
+      }
+
+      final phoneE164 = PhoneCountries.toE164(profile?.phone ?? '');
       await repo.updateProfile(
         name: profile?.name ?? '',
+        phone: phoneE164.isNotEmpty ? phoneE164 : null,
         languageCode: profile?.preferredLanguage?.code,
+        avatarUrl: uploadedAvatarUrl,
+        updateAvatar: uploadedAvatarUrl != null,
       );
       if (mounted) {
+        ref.read(onboardingProvider.notifier).complete();
         context.go(RouteNames.contactsPermission);
+      }
+    } on AuthException catch (e) {
+      if (mounted) {
+        setState(() {
+          _verifying = false;
+          _errorText =
+              e.message.isNotEmpty ? e.message : AppStrings.codeInvalid;
+        });
       }
     } catch (_) {
       if (mounted) {
@@ -115,11 +151,21 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
     final profile = ref.read(profileProvider);
     if (repo != null && profile != null) {
       try {
-        await repo.sendOtp(
-          phone: PhoneCountries.toE164(profile.phone),
-          name: profile.name,
-          languageCode: profile.preferredLanguage?.code ?? 'en',
-        );
+        final email = profile.email.trim().toLowerCase();
+        if (email.isNotEmpty) {
+          await repo.sendEmailOtp(
+            email: email,
+            name: profile.name,
+            phone: PhoneCountries.toE164(profile.phone),
+            languageCode: profile.preferredLanguage?.code ?? 'en',
+          );
+        } else {
+          await repo.sendOtp(
+            phone: PhoneCountries.toE164(profile.phone),
+            name: profile.name,
+            languageCode: profile.preferredLanguage?.code ?? 'en',
+          );
+        }
       } catch (_) {
         if (mounted) {
           setState(() => _errorText = AppStrings.otpSendFailed);
@@ -144,12 +190,16 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
           padding: const EdgeInsets.all(24),
           children: [
             Text(
-              AppStrings.verifyNumber,
+              (ref.watch(profileProvider)?.email ?? '').isNotEmpty
+                  ? 'Verify your email'
+                  : AppStrings.verifyNumber,
               style: Theme.of(context).textTheme.headlineSmall,
             ),
             const SizedBox(height: 12),
             Text(
-              '${AppStrings.otpHelp} ${PhoneCountries.formatDisplay(ref.watch(profileProvider)?.phone ?? '')}',
+              (ref.watch(profileProvider)?.email ?? '').isNotEmpty
+                  ? 'We sent a 6-digit verification code to ${ref.watch(profileProvider)!.email}. Enter it once to sign in on this device.'
+                  : '${AppStrings.otpHelp} ${PhoneCountries.formatDisplay(ref.watch(profileProvider)?.phone ?? '')}',
             ),
             const SizedBox(height: 24),
             AppTextField(
@@ -161,6 +211,21 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
               onChanged: _verify,
               inputFormatters: [FilteringTextInputFormatter.digitsOnly],
             ),
+            if (_verifying)
+              const Padding(
+                padding: EdgeInsets.only(top: 12),
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                    SizedBox(width: 10),
+                    Text('Verifying code...'),
+                  ],
+                ),
+              ),
             SizedBox(
               height: 48,
               child: Align(

@@ -6,6 +6,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 
+import 'package:supabase_flutter/supabase_flutter.dart';
+
 import '../../core/constants/app_limits.dart';
 import '../../core/constants/app_strings.dart';
 import '../../core/router/route_names.dart';
@@ -32,6 +34,7 @@ class CreateAccountScreen extends ConsumerStatefulWidget {
 class _CreateAccountScreenState extends ConsumerState<CreateAccountScreen> {
   final _formKey = GlobalKey<FormState>();
   final _nameController = TextEditingController();
+  final _emailController = TextEditingController();
   final _phoneController = TextEditingController();
   final _picker = ImagePicker();
   AppLanguage? _language;
@@ -44,6 +47,7 @@ class _CreateAccountScreenState extends ConsumerState<CreateAccountScreen> {
     final profile = ref.read(profileProvider);
     if (profile != null) {
       _nameController.text = profile.name;
+      _emailController.text = profile.email;
       _phoneController.text = profile.phone;
       _language = profile.preferredLanguage;
       _photoPath = profile.photoPath;
@@ -53,6 +57,7 @@ class _CreateAccountScreenState extends ConsumerState<CreateAccountScreen> {
   @override
   void dispose() {
     _nameController.dispose();
+    _emailController.dispose();
     _phoneController.dispose();
     super.dispose();
   }
@@ -90,11 +95,13 @@ class _CreateAccountScreenState extends ConsumerState<CreateAccountScreen> {
       return;
     }
     final name = _nameController.text.trim();
+    final email = _emailController.text.trim().toLowerCase();
     final phone = _phoneController.text.trim();
     ref.read(profileProvider.notifier).updateProfile(
           UserProfile(
             name: name,
             phone: phone,
+            email: email,
             photoPath: _photoPath,
             preferredLanguage: language,
           ),
@@ -103,31 +110,38 @@ class _CreateAccountScreenState extends ConsumerState<CreateAccountScreen> {
     if (repo != null) {
       setState(() => _sending = true);
       try {
-        await repo.devLogin(
-          phone: '${AppStrings.countryCode}$phone',
+        await repo.sendEmailOtp(
+          email: email,
           name: name,
+          phone: '${AppStrings.countryCode}$phone',
           languageCode: language.code,
         );
-        if (_photoPath != null && _photoPath!.isNotEmpty) {
-          await repo.updateProfile(
-            name: name,
-            languageCode: language.code,
-            avatarUrl: _photoPath,
-            updateAvatar: true,
+      } on AuthException catch (e) {
+        if (mounted) {
+          setState(() => _sending = false);
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                e.message.isNotEmpty ? e.message : AppStrings.otpSendFailed,
+              ),
+            ),
           );
         }
+        return;
       } catch (_) {
         if (mounted) {
           setState(() => _sending = false);
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text(AppStrings.actionFailed)),
+            const SnackBar(content: Text(AppStrings.otpSendFailed)),
           );
         }
         return;
       }
       if (mounted) {
         setState(() => _sending = false);
+        context.go(RouteNames.otp);
       }
+      return;
     }
     if (mounted) {
       ref.read(onboardingProvider.notifier).complete();
@@ -169,6 +183,14 @@ class _CreateAccountScreenState extends ConsumerState<CreateAccountScreen> {
                 validator: (value) => Validators.name(value ?? ''),
                 inputAction: TextInputAction.next,
                 autofocus: true,
+              ),
+              const SizedBox(height: 12),
+              AppTextField(
+                controller: _emailController,
+                label: 'Email address (for 6-digit OTP)',
+                keyboardType: TextInputType.emailAddress,
+                validator: (value) => Validators.email(value ?? ''),
+                inputAction: TextInputAction.next,
               ),
               const SizedBox(height: 12),
               AppTextField(

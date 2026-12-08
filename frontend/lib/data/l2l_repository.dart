@@ -193,6 +193,37 @@ class L2LRepository {
     );
   }
 
+  /// Sends a real 6-digit Email OTP via Supabase Auth (`signInWithOtp`).
+  /// Free, requires no billing/SMS gateway, and prevents impersonation by phone/name.
+  Future<void> sendEmailOtp({
+    required String email,
+    required String name,
+    required String phone,
+    required String languageCode,
+  }) {
+    return _client.auth.signInWithOtp(
+      email: email.trim().toLowerCase(),
+      shouldCreateUser: true,
+      data: {
+        'display_name': name,
+        'phone': phone,
+        'preferred_language': languageCode,
+      },
+    );
+  }
+
+  /// Verifies the 6-digit Email OTP code and establishes a persistent Supabase session.
+  Future<void> verifyEmailOtp({
+    required String email,
+    required String code,
+  }) async {
+    await _client.auth.verifyOTP(
+      email: email.trim().toLowerCase(),
+      token: code.trim(),
+      type: OtpType.email,
+    );
+  }
+
   /// Temporary OTP-bypass login: authenticates via the `dev-login` Edge Function
   /// using name, phone number, and preferred language, establishing a real
   /// Supabase session so RLS, Realtime, and Edge Functions work normally.
@@ -251,6 +282,24 @@ class L2LRepository {
         preferredStyle: row['preferred_translation_style'] as String?,
       ),
     );
+  }
+
+  /// Uploads a profile avatar to the public `avatars` Storage bucket and returns
+  /// its short public URL (preventing multi-hundred-KB base64 strings in Postgres).
+  Future<String?> uploadAvatar({
+    required Uint8List bytes,
+    String mimeType = 'image/jpeg',
+  }) async {
+    final uid = userId;
+    if (uid == null) return null;
+    final ext = mimeType.toLowerCase().contains('png') ? 'png' : 'jpg';
+    final path = '$uid/avatar_${DateTime.now().millisecondsSinceEpoch}.$ext';
+    await _client.storage.from('avatars').uploadBinary(
+          path,
+          bytes,
+          fileOptions: FileOptions(contentType: mimeType, upsert: true),
+        );
+    return _client.storage.from('avatars').getPublicUrl(path);
   }
 
   Future<void> updateProfile({
