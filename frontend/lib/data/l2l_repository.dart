@@ -284,6 +284,24 @@ class L2LRepository {
     );
   }
 
+  /// Uploads a profile avatar to the public `avatars` Storage bucket and returns
+  /// its short public URL (preventing multi-hundred-KB base64 strings in Postgres).
+  Future<String?> uploadAvatar({
+    required Uint8List bytes,
+    String mimeType = 'image/jpeg',
+  }) async {
+    final uid = userId;
+    if (uid == null) return null;
+    final ext = mimeType.toLowerCase().contains('png') ? 'png' : 'jpg';
+    final path = '$uid/avatar_${DateTime.now().millisecondsSinceEpoch}.$ext';
+    await _client.storage.from('avatars').uploadBinary(
+          path,
+          bytes,
+          fileOptions: FileOptions(contentType: mimeType, upsert: true),
+        );
+    return _client.storage.from('avatars').getPublicUrl(path);
+  }
+
   Future<void> updateProfile({
     required String name,
     required String? languageCode,
