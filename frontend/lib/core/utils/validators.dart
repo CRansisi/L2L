@@ -12,6 +12,16 @@ abstract final class Validators {
         : AppStrings.invalidPhone;
   }
 
+  static String? email(String value) {
+    final trimmed = value.trim();
+    if (trimmed.isEmpty) {
+      return 'Enter your email address';
+    }
+    return RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(trimmed)
+        ? null
+        : 'Enter a valid email address';
+  }
+
   static String? otp(String value) =>
       value.length == AppLimits.otpDigits && RegExp(r'^\d+$').hasMatch(value)
           ? null
