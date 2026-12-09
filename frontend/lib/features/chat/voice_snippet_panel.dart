@@ -63,10 +63,21 @@ class _VoiceSnippetPanelState extends ConsumerState<VoiceSnippetPanel> {
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
-      child: Card(
-        elevation: 1,
+      child: Container(
+        decoration: BoxDecoration(
+          color: AppColors.mainSurface,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: AppColors.border),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.05),
+              blurRadius: 8,
+              offset: const Offset(0, 2),
+            ),
+          ],
+        ),
         child: Padding(
-          padding: const EdgeInsets.all(12),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           child: switch (voice.status) {
             VoiceSnippetStatus.recording => _buildRecording(
                 context,
@@ -108,21 +119,69 @@ class _VoiceSnippetPanelState extends ConsumerState<VoiceSnippetPanel> {
             shape: BoxShape.circle,
           ),
         ),
-        const SizedBox(width: 10),
+        const SizedBox(width: 8),
         Expanded(
-          child: Text(
-            '${AppStrings.voiceListening} ${_formatTimer(elapsed)}',
-            style: textTheme.bodyMedium,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  AppStrings.voiceListening,
+                  maxLines: 1,
+                  style: textTheme.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 7,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppColors.secondarySurface,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    _formatTimer(elapsed),
+                    style: textTheme.labelMedium?.copyWith(
+                      color: AppColors.primaryDeep,
+                      fontWeight: FontWeight.w700,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
+        const SizedBox(width: 4),
         TextButton(
+          style: TextButton.styleFrom(
+            minimumSize: const Size(0, 34),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            visualDensity: VisualDensity.compact,
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          ),
           onPressed: notifier.cancel,
           child: const Text(AppStrings.cancel),
         ),
         const SizedBox(width: 4),
         FilledButton.icon(
+          style: FilledButton.styleFrom(
+            minimumSize: const Size(0, 34),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            visualDensity: VisualDensity.compact,
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(20),
+            ),
+          ),
           onPressed: notifier.stopAndProcess,
-          icon: const Icon(Icons.stop, size: 18),
+          icon: const Icon(Icons.stop, size: 16),
           label: const Text(AppStrings.voiceDoneEditing),
         ),
       ],
@@ -185,6 +244,10 @@ class _VoiceSnippetPanelState extends ConsumerState<VoiceSnippetPanel> {
         Align(
           alignment: Alignment.centerRight,
           child: OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(
+              minimumSize: const Size(0, 38),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            ),
             onPressed: () =>
                 notifier.startRecording(conversationId: widget.conversationId),
             icon: const Icon(Icons.refresh, size: 18),
@@ -293,6 +356,11 @@ class _VoiceSnippetPanelState extends ConsumerState<VoiceSnippetPanel> {
           alignment: WrapAlignment.end,
           children: [
             OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size(0, 38),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              ),
               onPressed: () async {
                 await notifier.cancel();
                 await notifier.startRecording(
@@ -303,6 +371,11 @@ class _VoiceSnippetPanelState extends ConsumerState<VoiceSnippetPanel> {
               label: const Text(AppStrings.voiceCheckAgain),
             ),
             TextButton(
+              style: TextButton.styleFrom(
+                minimumSize: const Size(0, 38),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              ),
               onPressed: notifier.toggleEditing,
               child: Text(
                 voice.isEditing
@@ -311,6 +384,11 @@ class _VoiceSnippetPanelState extends ConsumerState<VoiceSnippetPanel> {
               ),
             ),
             FilledButton.icon(
+              style: FilledButton.styleFrom(
+                minimumSize: const Size(0, 38),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              ),
               onPressed: () {
                 final textToSend = (voice.isEditing
                         ? _editController.text

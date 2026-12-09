@@ -1,104 +1,84 @@
 # Link2Lanka (L2L)
 
-**Link2Lanka** is a real-time, Sri Lankan multilingual messaging application built with **Flutter**, **Supabase**, and **Google Gemini** for **DevFest Sri Lanka 2026**. It bridges communication across **English**, **Sinhala (සිංහල)**, **Tamil (தமிழ்)**, **Singlish (`si-Latn`)**, **Tanglish (`ta-Latn`)**, and code-mixed Sri Lankan conversations — across text, voice snippets, and photos/banners.
+**Link2Lanka** is a real-time Sri Lankan multilingual chat application built with **Flutter**, **Supabase**, and **Google Gemini**. It bridges communication across **English (`en`)**, **Sinhala (`si` / සිංහල)**, **Tamil (`ta` / தமிழ்)**, **Singlish (`si-Latn`)**, and **Tanglish (`ta-Latn`)** — including text chats, voice snippets, documents, and photo translation.
 
 ---
 
 ## Key Features
 
-- **Real-Time Multilingual Messaging:** Each participant reads incoming messages in their own preferred language (`en`, `si`, `ta`, `si-Latn`, `ta-Latn`), with per-chat language overrides, natural/formal translation styles, and a compact **`Show original`** toggle displaying the original text and source language.
-- **Context-Aware Translation with 3-Hour Session Boundary:** Uses up to the last 5 messages of the *same* conversation within an active **3-hour time window** (`CONTEXT_MAX_AGE_HOURS = 3`) so yesterday's topic never bleeds into today's chat — while always honoring explicit **Reply** targets regardless of age.
-- **Sri Lankan Linguistic Knowledge Base:** Grounded in curated Sinhala, Singlish, and Sri Lankan/Jaffna Tamil colloquial expressions and deterministic validation (preserving URLs, numbers, module codes, and preventing wrong-script leakage).
-- **Photo OCR + Translation (Gemini Multimodal Vision):** Tap **`Translate photo`** on any image message (or the Translate icon in the full-screen viewer) to read Tamil/Sinhala/English banners, flyers, notices, or menus and get a quick summary + full translation + collapsible original OCR text.
-- **Voice Snippet Transcription & Translation:** Record colloquial Sinhala/Tamil/English voice snippets, verify the detected meaning, and send translated text (`transcribe-voice`).
-- **Opt-In Client-Side End-to-End Encryption (E2EE):** Enable **Settings → Chat History → End-to-End Encrypted Mode** to encrypt outgoing messages on-device with **X25519 + HKDF-SHA256 + AES-256-GCM** (`e2ee:v1:...`). Supabase stores only opaque ciphertext, and recipients decrypt locally and translate via the stateless, zero-retention `translate-ephemeral` endpoint.
-- **Offline-First On-Device Cache:** Persists the chat list and the last 40 recent messages per chat locally (`ChatLocalCache`) so recent conversations appear immediately even after app restarts, phone reboots, or offline/no-data mode.
-- **Privacy-Preserving Device Contact Matching:** On Android/iOS, matches only phone numbers saved in the user's address book via the `match_contacts_by_phone` RPC and displays each contact using the device owner's saved name (never exposing the full user directory).
-- **Full Messaging Experience:** Direct & group chats, admin/member roles, invite links with previews, `@mentions`, replies, forwarding, pinning, starring, media & storage management, blocking, phone-number change notices, and native Android heads-up & lock-screen notifications.
+### Multilingual AI Translation
+- **Per-User Language Delivery:** Every user writes in their preferred language or Romanized script, and each participant reads messages in their own language (global setting or per-chat override) with `natural` / `formal` tone options, a `Show original` / `Hide original` toggle, and one-tap retry if a translation fails.
+- **Context-Aware Translation (`CONTEXT_MAX_AGE_HOURS = 3`):** Uses up to the last 5 messages in the same chat within a 3-hour session window (plus any replied-to message regardless of age) and a seeded Sri Lankan Sinhala, Singlish, and Sri Lankan/Jaffna Tamil expression dictionary (`linguistic_expressions`), while preserving numbers, URLs, and code terms.
+- **Voice Snippets (`transcribe-voice`):** Record a short Sinhala, Tamil, or English voice snippet, review the detected transcription and intended meaning, and send translated text.
+- **Photo Text Translation (`translate-image`):** Tap translate on any shared photo to extract and translate printed/handwritten text (banners, signs, notices, menus) via Gemini Vision with summary, translation, and collapsible original text.
+
+### Chat, Groups, Media & Privacy
+- **Home & Search:** Single-row filter pills (`All`, `Unread`, `Favourites`, `Groups`) with unread chat counts, live search across active chats and Link2Lanka contacts (without promoting unchatted contacts onto Home), and long-press multi-select to **Pin**, **Mute**, or **Delete** chats (with **Also leave group** for groups).
+- **Direct & Group Messaging:** Replies, forwarding, starring, copying, deleting, `@mentions` (with `@all` and member picker), pinned message top banner (with photo thumbnails), and non-intrusive phone-number change notices with **Add to contacts** / **Message new number** actions.
+- **Group Administration:** Create groups, edit group info/photo, view full-screen profile photos, manage `owner` / `admin` / `member` roles, share and preview invite links, and view group event timelines.
+- **Media, Documents & Storage:** Camera capture, multi-photo gallery preview/crop, full-screen viewer with external sharing, Web + native Android document attachments (`ACTION_OPEN_DOCUMENT` + `FileProvider`), and **Manage Storage** breakdown (Messages, Photos, Voice, Documents).
+- **Account, Contacts & Notifications:** Email OTP sign-in/registration with strict one-phone-number-per-account enforcement (`check_phone_email_availability`), privacy-preserving device address-book matching on mobile (`match_contacts_by_phone`; directory search fallback on Web), profile editing, 3-step phone number change, blocking, and configurable sound/vibration/LED notifications.
+- **Offline Cache & Opt-In E2EE:** Locally caches the chat list and recent messages per chat (`ChatLocalCache`) for fast startup and offline viewing, plus an optional **End-to-End Encrypted Mode** (`Settings → Chat History`) encrypting messages on-device (`X25519 + HKDF-SHA256 + AES-256-GCM`) and translating decrypted snippets statelessly via `translate-ephemeral`.
 
 ---
 
 ## System Architecture
 
-### High-Level Architecture
+### Standard Component Overview
 
 ```mermaid
 flowchart LR
-    subgraph Client["Flutter Client (Android / iOS / Web)"]
-        UI["Screens & Riverpod State<br/>(Home, Chat, Photo Viewer, Voice, Settings)"]
-        Cache["Persistent Local Cache<br/>(ChatLocalCache + E2EE Translation Cache)"]
-        Crypto["Client-Side E2EE Engine<br/>(X25519 + HKDF-SHA256 + AES-256-GCM)"]
-        Contacts["Device Contacts & Local Notifications<br/>(flutter_contacts, flutter_local_notifications)"]
+    subgraph Client["1. Flutter App (Android · iOS · Web · Windows)"]
+        UI["UI & Riverpod State<br/>(Home, Chat, Contacts, Settings)"]
+        Repo["L2LRepository<br/>(Single Data Access Layer)"]
+        Local["Local Services<br/>Offline Cache · Device Contacts<br/>Native Share/Docs · E2EE Keys"]
+        UI --> Repo
+        UI <--> Local
     end
 
-    subgraph Supabase["Supabase Backend (ap-south-1)"]
-        Auth["Supabase Auth"]
-        DB[("PostgreSQL + RLS<br/>profiles, conversations, messages,<br/>message_translations, translation_jobs,<br/>linguistic_expressions, group_events")]
-        RT["Supabase Realtime<br/>(Scoped Postgres Changes)"]
-        Storage["Supabase Storage<br/>(avatars, attachments)"]
-        EF["Edge Functions (Deno)<br/>send-message, process-translation-jobs,<br/>retry-translation, translate-ephemeral,<br/>translate-image, transcribe-voice, dev-login"]
+    subgraph Backend["2. Supabase Backend"]
+        Auth["Auth<br/>(Email OTP)"]
+        DB[("PostgreSQL + RLS + RPCs<br/>profiles, conversations, messages,<br/>translations, jobs, expressions")]
+        RT["Realtime<br/>(Live DB Updates)"]
+        Files["Storage<br/>(avatars & attachments)"]
+        Edge["Edge Functions (Deno)<br/>send-message · queue worker<br/>voice · image · ephemeral"]
+        Cron["pg_cron Fallback<br/>(Every 1 min queue check)"]
+
+        DB --- RT
+        Cron --> Edge
+        Edge <--> DB
     end
 
-    subgraph AI["Google AI"]
-        Gemini["Google Gemini API<br/>(gemini-3.5-flash-lite — Text, Audio, Vision)"]
+    subgraph External["3. AI & Push Services"]
+        Gemini["Google Gemini API<br/>(Text, Audio & Vision)"]
+        Optional["Optional Integrations<br/>FCM Push · Specialized Model Service"]
     end
 
-    UI <--> Cache
-    UI <--> Crypto
-    UI <--> Contacts
-    UI <--> Auth
-    UI <--> DB
-    RT --> UI
-    UI <--> Storage
-    UI --> EF
-    EF <--> DB
-    EF <--> Gemini
+    Repo <-->|"Auth, Queries & RPCs"| Auth
+    Repo <-->|"Messages & Metadata"| DB
+    RT -->|"Push Changes"| Repo
+    Repo <-->|"Media & Docs"| Files
+    Repo -->|"Invoke"| Edge
+    Edge <-->|"JSON Prompts"| Gemini
+    Edge -.->|"If configured"| Optional
 ```
 
-### Standard Asynchronous Translation Pipeline
+### How It Works
 
-```mermaid
-sequenceDiagram
-    participant S as Sender App
-    participant SM as send-message (Edge)
-    participant DB as Postgres + Realtime
-    participant WK as translation-queue
-    participant AI as Google Gemini
-    participant R as Recipient App
-
-    S->>SM: POST /send-message (idempotent client_message_id)
-    SM->>DB: RPC send_message (saves original + enqueues translation_jobs)
-    SM-->>S: 200 OK (immediate delivery, never blocked by AI)
-    DB-->>R: Realtime INSERT on messages
-    SM->>WK: Background waitUntil(processJobs)
-    WK->>DB: Fetch last 5 msgs within 3h + reply target + SL expressions
-    WK->>AI: Structured JSON translation prompt
-    AI-->>WK: Translated text + detected_language + ambiguity flag
-    WK->>WK: Deterministic validation (tokens, script checks)
-    WK->>DB: Update message_translations (completed)
-    DB-->>R: Realtime UPDATE on message_translations
-```
-
-### Opt-In E2EE + Zero-Retention Translation Flow
-
-```mermaid
-sequenceDiagram
-    participant S as Sender Device
-    participant DB as Supabase Postgres
-    participant R as Recipient Device
-    participant TE as translate-ephemeral (Stateless Edge)
-    participant AI as Google Gemini
-
-    S->>S: Generate random 256-bit AES-GCM key K<br/>Encrypt plaintext -> ciphertext<br/>Wrap K per member via X25519 ECDH + HKDF-SHA256
-    S->>DB: Store opaque "e2ee:v1:..." ciphertext<br/>(Server skips AI & never sees plaintext)
-    DB-->>R: Deliver "e2ee:v1:..." ciphertext
-    R->>R: Unwrap K with local X25519 private key & decrypt locally
-    R->>TE: Send decrypted snippet over TLS (no DB reads/writes)
-    TE->>AI: Translate into recipient's preferred language
-    AI-->>TE: Translated text
-    TE-->>R: Return translation (zero server retention)
-    R->>R: Cache translation locally on device
-```
+1. **Client Layer (`frontend/`):** All screens use Riverpod providers backed by `L2LRepository`. Recent chats/messages are cached locally (`ChatLocalCache`) so conversations load immediately on startup, while native platform bridges handle device contact matching, document picking/opening, image sharing, and local notifications.
+2. **Fast Message Delivery (Non-Blocking Translation):**
+   ```mermaid
+   flowchart LR
+       Send["Sender taps Send"] --> Save["send-message saves original<br/>in Postgres + queues job"]
+       Save --> Live["Recipient receives original<br/>immediately via Realtime"]
+       Save --> Worker["process-translation-jobs<br/>calls Gemini (3h context + idioms)"]
+       Worker --> Update["Saves translation to DB →<br/>pushed live to Recipient"]
+   ```
+   Sending a chat message never waits for AI translation: the original saves and delivers right away, and the translated text appears automatically once the background job completes (with `pg_cron` retrying missed jobs every minute).
+3. **Optional End-to-End Encryption (E2EE) Flow:**
+   - When enabled in **Settings → Chat History**, the sender encrypts the message on-device with `AES-256-GCM` and wraps the key per recipient using their public `X25519` key (`e2ee:v1:...`).
+   - Supabase stores only ciphertext and skips background server translation jobs.
+   - The recipient decrypts locally on-device and can optionally request a stateless, zero-retention translation through `translate-ephemeral`.
 
 ---
 
@@ -106,48 +86,51 @@ sequenceDiagram
 
 ```text
 L2L/
-├── frontend/                           # Flutter application (Android, iOS, Web)
+├── frontend/                           # Flutter client (Android, iOS, Web, Windows)
+│   ├── android/                        # Android project & native Kotlin channels (contacts, share, documents)
 │   ├── lib/
 │   │   ├── core/
+│   │   │   ├── backend/                # Supabase initialization & env config
 │   │   │   ├── constants/              # App languages, strings, limits
-│   │   │   ├── router/                 # go_router navigation & invite deep links
-│   │   │   ├── theme/                  # Material theme & color palette
+│   │   │   ├── router/                 # go_router routes & invite link handling
+│   │   │   ├── theme/                  # Material theme, typography & colors
 │   │   │   └── utils/                  # E2eeService, ChatLocalCache, DeviceContactsService,
-│   │   │                               # SystemNotificationService, LocalPreferences, validators
+│   │   │                               # DocumentService, ExternalShareService, NotificationFeedbackService,
+│   │   │                               # SystemNotificationService, LocalPreferences, PhoneCountries, Validators
 │   │   ├── data/
 │   │   │   └── l2l_repository.dart     # Supabase repository (Auth, RPCs, Storage, Realtime, Edge)
 │   │   ├── features/
-│   │   │   ├── chat/                   # ChatScreen, MessageBubble, TranslatedText, PhotoViewerScreen,
-│   │   │   │                           # PhotoTranslationSheet, VoiceSnippetPanel, GroupInfoScreen,
-│   │   │   │                           # ContactInfoScreen, MentionText, Composer
-│   │   │   ├── contacts/               # Device-matched ContactsScreen & ContactTile
-│   │   │   ├── home/                   # HomeScreen, FilterChips, ChatListTile, Search
-│   │   │   ├── onboarding/             # Splash, Login/Register, Language & Contacts setup
-│   │   │   └── settings/               # Settings, EditProfile, ChangeNumber, ChatHistory (E2EE toggle),
-│   │   │                               # Notifications, Storage management
+│   │   │   ├── chat/                   # ChatScreen, MessageBubble, TranslatedText, MentionText,
+│   │   │   │                           # PhotoViewerScreen, PhotoTranslationSheet, VoiceSnippetPanel,
+│   │   │   │                           # GroupInfoScreen, ContactInfoScreen, Composer
+│   │   │   ├── contacts/               # ContactsScreen, ContactTile, CreateGroupScreen
+│   │   │   ├── home/                   # HomeScreen, FilterChips, ChatListTile, SearchField, Favourites sheet
+│   │   │   ├── onboarding/             # SplashScreen, CreateAccountScreen, OtpScreen, Terms, Contacts setup
+│   │   │   └── settings/               # Settings, EditProfile, ChangeNumber (3-step), ChatHistory (E2EE),
+│   │   │                               # Notifications, Storage & Manage Storage
 │   │   ├── models/                     # Chat, Message, UserProfile, Contact, AppSettings,
-│   │   │                               # VoiceSnippetResult, ImageTranslationResult
-│   │   ├── providers/                  # Riverpod providers (chats, messages, profile, settings, contacts)
-│   │   └── shared/widgets/             # Reusable UI widgets (AppAvatar, EmptyState, SwitchTile, etc.)
-│   └── test/                           # Unit & widget tests (E2EE, local cache, chat, contacts, settings)
+│   │   │                               # VoiceSnippetResult, ImageTranslationResult, ChatStorageInfo
+│   │   ├── providers/                  # Riverpod state notifiers & backend providers
+│   │   └── shared/widgets/             # Shared UI widgets (AppAvatar, EmptyState, LanguageSelector, etc.)
+│   └── test/                           # Unit & widget test suites
 ├── supabase/
-│   ├── migrations/                     # Ordered PostgreSQL schema, RLS, RPCs, Realtime & seed migrations
+│   ├── migrations/                     # Ordered PostgreSQL schema, RLS, RPCs, Realtime & seeds
+│   ├── cron_setup.sql                  # pg_cron + pg_net schedule to drain translation_jobs every minute
+│   ├── tests/                          # PostgreSQL RLS & reliability SQL tests
 │   └── functions/                      # Deno Edge Functions + _shared utilities
 │       ├── _shared/                    # auth, context-retrieval (3h window), expression-retrieval,
-│       │                               # gemini, language-detection, model-router, translation-queue,
-│       │                               # translation-validation, firebase, error-handler
-│       ├── dev-login/                  # Temporary dev/demo OTP-bypass login
-│       ├── send-message/               # Idempotent message save + background translation trigger
+│       │                               # gemini, language-detection, model-router, normalize,
+│       │                               # translation-queue, translation-validation, firebase, error-handler
+│       ├── send-message/               # Idempotent message save + translation job enqueue
 │       ├── process-translation-jobs/   # Durable translation queue worker
 │       ├── retry-translation/          # On-demand retry for failed translations
-│       ├── translate-ephemeral/        # Stateless zero-retention translation for E2EE messages
-│       ├── translate-image/            # Stateless Gemini Vision OCR + translation for photos/banners
-│       ├── transcribe-voice/           # Multimodal voice snippet transcription + translation
-│       └── send-notification/          # Push notification helper (FCM HTTP v1 when configured)
-├── model-service/                      # Isolated Python CPU benchmark suite for Tanglish models
-├── evaluation/                         # Translation evaluation datasets & scripts
-├── docs/                               # Technical reports (e.g. TANGLISH_MODEL_EVALUATION.md)
-└── scripts/                            # Utility scripts
+│       ├── translate-ephemeral/        # Stateless zero-retention translation for decrypted E2EE text
+│       ├── translate-image/            # Stateless Gemini Vision OCR + translation
+│       ├── transcribe-voice/           # Voice snippet transcription + translation
+│       ├── send-notification/          # Optional FCM HTTP v1 push helper
+│       └── dev-login/                  # Development/demo login helper
+├── model-service/                      # Isolated Python CPU benchmark & evaluation scripts for Tanglish models
+└── docs/                               # Technical reports (TANGLISH_MODEL_EVALUATION.md)
 ```
 
 ---
@@ -159,52 +142,54 @@ L2L/
 | Migration | Purpose |
 |---|---|
 | `20261204000001_core_schema.sql` | Core tables (`profiles`, `conversations`, `conversation_members`, `messages`, `message_translations`, `translation_jobs`, `message_attachments`, `message_receipts`, `linguistic_expressions`) |
-| `20261204000002_rls_rpc_realtime.sql` | Row-Level Security policies, `send_message` / `list_conversations` RPCs, Realtime publication |
+| `20261204000002_rls_rpc_realtime.sql` | Row-Level Security policies, `send_message` / `list_conversations` RPCs, and Realtime publication |
 | `20261204000003_seed_linguistic_knowledge.sql` | Initial Sri Lankan Sinhala/Singlish/Tamil colloquial expression seeds |
-| `20261205000001_phase1_group_management.sql` | Group roles (`owner`, `admin`, `member`), member management RPCs |
+| `20261205000001_phase1_group_management.sql` | Group roles (`owner`, `admin`, `member`) and member management RPCs |
 | `20261205000001_seed_sl_tamil_expressions.sql` | Sri Lankan & Jaffna Tamil colloquial expressions and Tanglish variants |
-| `20261205000002_phase2_group_invite_links.sql` | Group invite link tokens & join-by-link RPCs |
+| `20261205000002_phase2_group_invite_links.sql` | Group invite link tokens and join-by-link RPCs |
 | `20261205000003_phase2_group_events.sql` | Persistent group system events timeline (`group_events`) |
-| `20261206000001_contact_profile_blocking.sql` | Direct contact blocking & avatar lookup RPCs |
+| `20261206000001_contact_profile_blocking.sql` | Direct contact blocking, contact overrides, and avatar lookup RPCs |
 | `20261206000002_match_device_contacts.sql` | Address-book-only phone matching (`match_contacts_by_phone`) |
-| `20261206000002_phone_change_and_group_last_sender.sql` | Phone number change notices & group last-sender previews |
+| `20261206000002_phone_change_and_group_last_sender.sql` | Phone number change notices & group last-sender chat previews |
 | `20261207000001_e2ee_public_keys.sql` | `profiles.e2ee_public_key` column for client-side X25519 E2EE |
+| `20261208000001_handle_new_user_phone_metadata.sql` | Populates `profiles.phone` from signup metadata during Email OTP registration |
+| `20261208000002_unique_phone_per_account.sql` | Unique phone index across `profiles` and pre-OTP `check_phone_email_availability` RPC |
 
-### Edge Function Secrets (Configure in Supabase Dashboard / CLI)
+### Edge Function Secrets (`supabase/.env.example`)
 
 | Secret | Description | Default |
 |---|---|---|
 | `GEMINI_API_KEY` | Google Gemini API key (**required**, never commit) | — |
-| `GEMINI_MODEL` | Primary Gemini model for text/audio translation | `gemini-3.5-flash-lite` |
-| `GEMINI_VISION_MODEL` | Gemini multimodal model for Photo OCR (`translate-image`) | Falls back to `GEMINI_MODEL` |
+| `GEMINI_MODEL` | Primary Gemini model ID | `gemini-2.5-flash` |
+| `GEMINI_VISION_MODEL` | Optional vision model override for `translate-image` | Falls back to `GEMINI_MODEL` (or `gemini-3.5-flash-lite`) |
 | `CONTEXT_WINDOW` | Max previous messages included in translation context | `5` |
-| `CONTEXT_MAX_AGE_HOURS` | Time-decay session boundary in hours (older context dropped) | `3` |
-| `GEMINI_TIMEOUT_MS` | Timeout per Gemini API call (ms) | `25000` |
-| `TRANSLATION_MAX_ATTEMPTS` | Max retry attempts for queued translation jobs | `3` |
-| `FIREBASE_SERVICE_ACCOUNT` | Optional FCM service account JSON for background push | *(optional)* |
+| `CONTEXT_MAX_AGE_HOURS` | Session time boundary in hours (older context dropped) | `3` |
+| `GEMINI_TIMEOUT_MS` | Timeout per Gemini API call (ms) | `20000` |
+| `TRANSLATION_MAX_ATTEMPTS` | Max retry attempts for queued translation jobs | `5` |
+| `MODEL_SERVICE_URL` / `MODEL_SERVICE_TOKEN` | Optional specialized Cloud Run translation service | *(empty = Gemini only)* |
+| `FIREBASE_SERVICE_ACCOUNT` | Optional FCM service account JSON (single line) for push alerts | *(optional)* |
 
 ---
 
 ## Getting Started
 
 ### Prerequisites
-
 - **Flutter SDK** (`>= 3.29`, Dart `>= 3.7.0 < 4.0.0`)
 - **Android SDK / JDK** (for building Android APKs)
-- **Node.js + Supabase CLI** (`npx supabase`) for backend migrations & Edge Functions
+- **Node.js + Supabase CLI** (`npx supabase`) for database migrations & Edge Functions
 
 ### 1. Configure Local Frontend Environment (Git-Ignored)
 
-Create `frontend/dart_defines.json` (used for `--dart-define-from-file`):
+Copy `frontend/dart_defines.example.json` to `frontend/dart_defines.json` (used with `--dart-define-from-file`):
 
 ```json
 {
   "SUPABASE_URL": "https://<your-project-ref>.supabase.co",
-  "SUPABASE_ANON_KEY": "<your-public-supabase-anon-key>"
+  "SUPABASE_PUBLISHABLE_KEY": "<your-public-supabase-anon-or-publishable-key>"
 }
 ```
 
-And create `frontend/.env` with the same public values:
+And copy `frontend/.env.example` to `frontend/.env` (`SupabaseConfig` accepts either `SUPABASE_ANON_KEY` or `SUPABASE_PUBLISHABLE_KEY`):
 
 ```env
 SUPABASE_URL=https://<your-project-ref>.supabase.co
@@ -220,14 +205,14 @@ cd frontend
 flutter pub get
 ```
 
-### 3. Run Locally on Web (Chrome)
+### 3. Run Locally on Web
 
 ```bash
 cd frontend
 flutter run -d chrome --web-port 8080 --dart-define-from-file=dart_defines.json
 ```
 
-*(Note: On Web, device address-book access is unavailable, so Contacts falls back to directory search for browser testing; strict device-contact matching runs on Android/iOS.)*
+*(Note: On Web, native device address-book access is unavailable, so Contacts falls back to directory search for browser testing; strict device-contact matching runs on Android/iOS.)*
 
 ### 4. Build Android Release APK
 
@@ -247,7 +232,7 @@ cd frontend
 flutter build apk --release --split-per-abi --dart-define-from-file=dart_defines.json
 ```
 
-### 5. Deploy Supabase Edge Functions
+### 5. Deploy Supabase Edge Functions & Cron
 
 ```bash
 npx supabase functions deploy send-message --no-verify-jwt
@@ -256,8 +241,11 @@ npx supabase functions deploy retry-translation --no-verify-jwt
 npx supabase functions deploy translate-ephemeral --no-verify-jwt
 npx supabase functions deploy translate-image --no-verify-jwt
 npx supabase functions deploy transcribe-voice --no-verify-jwt
+npx supabase functions deploy send-notification --no-verify-jwt
 npx supabase functions deploy dev-login --no-verify-jwt
 ```
+
+Then run `supabase/cron_setup.sql` once in the Supabase SQL editor (with `pg_cron` and `pg_net` enabled) so `process-translation-jobs` drains queued jobs every minute.
 
 ---
 
@@ -267,25 +255,27 @@ From `frontend/`:
 
 ```bash
 # Static analysis
-dart analyze lib
+flutter analyze
 
 # Unit & widget tests
 flutter test
 ```
 
-Key test suites:
-- `frontend/test/e2ee_service_test.dart` — X25519 + AES-256-GCM encryption/decryption & unauthorized-party rejection
-- `frontend/test/chat_local_cache_test.dart` — Offline persistence of chat list and recent messages across app restarts
-- `frontend/test/link2lanka_features_test.dart` — Home filters, unread counts, Settings, Edit Profile, Change Number, MessageBubble translation toggle, Storage management
-- `frontend/test/contact_info_test.dart` — Contact info, `@mentions`, photo preview, message selection bar
-- `frontend/test/group_management_test.dart` — Group roles, invite links, group events timeline
+Included test suites in `frontend/test/`:
+- `e2ee_service_test.dart` — X25519 + AES-256-GCM encryption/decryption & unauthorized-party rejection
+- `chat_local_cache_test.dart` — Offline persistence of chat list and recent messages across app restarts
+- `supabase_config_test.dart` — Supabase configuration validation
+- `link2lanka_features_test.dart` — Home filters/search, unread counts, Settings, Edit Profile, Change Number, MessageBubble, Storage management
+- `contact_info_test.dart` — Contact info, `@mentions`, document attachments, pinned banners, phone-change notices, photo preview & viewer, message selection
+- `group_management_test.dart` — Group roles, invite links, group events timeline
+- `widget_test.dart` — Splash screen routing, account creation, and voice snippet panel
 
-For the Tanglish model research and CPU benchmark results, see [`docs/TANGLISH_MODEL_EVALUATION.md`](docs/TANGLISH_MODEL_EVALUATION.md).
+For the Tanglish pretrained model benchmark & CPU study inside `model-service/`, see [`docs/TANGLISH_MODEL_EVALUATION.md`](docs/TANGLISH_MODEL_EVALUATION.md).
 
 ---
 
 ## Security, Privacy & Production Roadmap
 
-- **Authentication:** Currently uses `dev-login` (a temporary dev/demo OTP-bypass Edge Function using Name + Phone + Preferred Language) while SMS OTP provider integration is deferred for hackathon demos.
-- **Data Isolation:** All database tables enforce **Supabase Row-Level Security (RLS)** so users can only read and write conversations they belong to.
-- **End-to-End Encryption:** Opt-in client-side E2EE (`X25519 + HKDF-SHA256 + AES-256-GCM`) is live today for demoing ciphertext-only storage in Supabase paired with stateless zero-retention translation (`translate-ephemeral`). In production, this extends to multi-device key backup, on-device **Gemini Nano** translation for zero-egress privacy, and **FCM** push delivery for killed-app notifications.
+- **Authentication:** Uses Supabase Auth Email OTP (`signInWithOtp` / `verifyOTP`) paired with pre-OTP `check_phone_email_availability` to enforce one phone number per account (`dev-login` remains available as an optional dev/demo helper alongside Phone OTP config in `supabase/config.toml`).
+- **Data Isolation:** All PostgreSQL tables enforce **Row-Level Security (RLS)** so users can only access conversations and media they belong to, and mobile contact discovery reveals only matched address-book numbers (`match_contacts_by_phone`).
+- **End-to-End Encryption & Roadmap:** Opt-in client-side E2EE (`X25519 + HKDF-SHA256 + AES-256-GCM`) stores only ciphertext in Supabase while pairing with stateless zero-retention `translate-ephemeral` translation. Planned production extensions include multi-device key backup, on-device Gemini Nano translation for zero-egress privacy, and full FCM push delivery for killed-app notifications.
