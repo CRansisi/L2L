@@ -4,7 +4,9 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:bhasha_bridge/app.dart';
 import 'package:bhasha_bridge/core/constants/app_strings.dart';
+import 'package:bhasha_bridge/core/theme/app_theme.dart';
 import 'package:bhasha_bridge/features/chat/voice_snippet_panel.dart';
+import 'package:bhasha_bridge/features/onboarding/terms_acceptance_screen.dart';
 import 'package:bhasha_bridge/models/voice_snippet.dart';
 import 'package:bhasha_bridge/providers/voice_snippet_provider.dart';
 
@@ -115,5 +117,77 @@ void main() {
 
     expect(find.text('Background noise was too loud.'), findsOneWidget);
     expect(find.text(AppStrings.voiceCheckAgain), findsOneWidget);
+  });
+
+  testWidgets('Terms & Privacy Policy dialog shows all 4 styled policy sections',
+      (WidgetTester tester) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          theme: AppTheme.light,
+          home: const TermsAcceptanceScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Terms of Service & Privacy Policy'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Terms & Privacy Policy'), findsOneWidget);
+    expect(find.text('1. Multilingual AI Translation'), findsOneWidget);
+    expect(find.text('2. Data Protection & E2EE'), findsOneWidget);
+    expect(find.text('3. Private Contact Matching'), findsOneWidget);
+    expect(find.text('4. Community Standards'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+    expect(find.text('Terms & Privacy Policy'), findsNothing);
+  });
+
+  testWidgets('VoiceSnippetPanel recording row stays on a single horizontal line',
+      (WidgetTester tester) async {
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          voiceSnippetProvider.overrideWith(
+            () => _FakeVoiceNotifier(
+              const VoiceSnippetState(
+                status: VoiceSnippetStatus.recording,
+                elapsedSeconds: 1,
+              ),
+            ),
+          ),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.light,
+          home: Scaffold(
+            body: Align(
+              alignment: Alignment.bottomCenter,
+              child: SizedBox(
+                width: 340,
+                child: VoiceSnippetPanel(
+                  conversationId: 'c1',
+                  onConfirmSend: (_) {},
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.text(AppStrings.voiceListening), findsOneWidget);
+    expect(find.text('0:01'), findsOneWidget);
+    expect(find.text(AppStrings.cancel), findsOneWidget);
+    expect(find.text(AppStrings.voiceDoneEditing), findsOneWidget);
+
+    final listeningRect = tester.getRect(find.text(AppStrings.voiceListening));
+    final doneRect = tester.getRect(find.text(AppStrings.voiceDoneEditing));
+    expect(listeningRect.height, lessThan(28));
+    expect((listeningRect.center.dy - doneRect.center.dy).abs(), lessThan(6));
+    expect(tester.takeException(), isNull);
   });
 }
