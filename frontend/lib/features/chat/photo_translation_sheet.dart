@@ -64,7 +64,7 @@ class _PhotoTranslationSheetState
     _run();
   }
 
-  Future<void> _run() async {
+  Future<void> _run({bool forceRefresh = false}) async {
     setState(() {
       _loading = true;
       _error = null;
@@ -91,6 +91,7 @@ class _PhotoTranslationSheetState
         mimeType: mime,
         conversationId: widget.conversationId,
         cacheKey: widget.cacheKey,
+        forceRefresh: forceRefresh,
       );
       if (!mounted) return;
       setState(() {
@@ -179,6 +180,12 @@ class _PhotoTranslationSheetState
                             ),
                       ),
                     ),
+                  IconButton(
+                    tooltip: 'Re-translate',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: _loading ? null : () => _run(forceRefresh: true),
+                    icon: const Icon(Icons.refresh, size: 19),
+                  ),
                   IconButton(
                     visualDensity: VisualDensity.compact,
                     onPressed: () => Navigator.of(context).pop(),

@@ -22,6 +22,7 @@ class MessageBubble extends StatefulWidget {
     required this.message,
     required this.isGroup,
     required this.showOriginalByDefault,
+    this.conversationId,
     this.showSenderAvatar = true,
     this.showSenderName = true,
     this.fontSize = 15.0,
@@ -51,6 +52,7 @@ class MessageBubble extends StatefulWidget {
   final Message message;
   final bool isGroup;
   final bool showOriginalByDefault;
+  final String? conversationId;
   final bool showSenderAvatar;
   final bool showSenderName;
   final double fontSize;
@@ -453,6 +455,7 @@ class _MessageBubbleState extends State<MessageBubble> {
                                         ref: ref,
                                         imageUrl: message.attachmentUrl!,
                                         mimeType: message.attachmentMimeType,
+                                        conversationId: widget.conversationId,
                                         cacheKey: message.attachmentId ??
                                             message.id,
                                       ),

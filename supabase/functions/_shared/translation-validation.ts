@@ -13,6 +13,49 @@ const SCRIPT_RANGES: Array<[string, number, number]> = [
   ["kn", 0x0c80, 0x0cff], // Kannada
 ];
 
+// Unambiguous Singlish words that should never dominate/appear in a Tanglish (ta-Latn) translation.
+const SINGLISH_ONLY_MARKERS = new Set([
+  "puwath", "puvath", "muhuda", "muhudu", "aapasata", "aapassata", "apasata", "apassata",
+  "kunatuwak", "kunatuvak", "kunattuvak", "kunatuwa", "kunaatuwa", "lankawa", "lankava",
+  "lankawe", "lankave", "desata", "thiyenawa", "thiyanawa", "karanna", "karanawa",
+  "karanne", "karana", "watinawa", "vatinava", "wardanaya", "vardhanaya", "avapatha",
+  "awapaatha", "awpaathaya", "peedana", "pidana", "kenekma", "monawa", "monava", "unath",
+  "inna", "innawa", "arakshithawa", "aarakshithava", "arakshava", "arakshawa", "arakshawam",
+  "kaalaguna", "kalaguna", "vishesha", "visesa", "idiri", "ithiri", "paya", "dewal",
+  "deval", "darunu", "nethath", "hama", "awadanayen", "avadanayen", "kohomada", "mokada",
+  "ehema", "ehenam", "oyata", "oyage", "naha", "nathi", "puluwan", "balanna", "kiyala",
+  "kiyanawa", "kiyanne", "yanawa", "gihin", "hondai", "hodai", "oya", "mage", "api",
+  "eyala", "weyi", "dakwa", "dakva", "meka", "meken", "memagin", "thula", "wetha", "wenna",
+  "wena", "wenawa", "parissam", "parissamin", "prakashaya", "danuwath", "danvima",
+]);
+
+// Unambiguous Tanglish words that should never appear in a Singlish (si-Latn) translation.
+const TANGLISH_ONLY_MARKERS = new Set([
+  "vaanilai", "vanilai", "sirappu", "seithi", "seidhi", "kadal", "suuravali", "suravali",
+  "puyal", "manithiyalangalil", "manithiyalangal", "manithiyangil", "irukku", "irukko",
+  "irunga", "irungal", "irukkum", "irukkavum", "irukka", "pannunga", "pannuven", "panren",
+  "panreenga", "enakku", "unakku", "ungalukku", "ennoda", "unnoda", "sollunga", "solren",
+  "vaanga", "ponga", "paathukaappu", "pathukappu", "paathukaappaga", "pathukappaga",
+  "paathukaappahavum", "paathukappakavum", "paathukaappaaka", "paathukappaaka",
+  "mudiyuma", "theriyuma", "theriyala", "vendam", "venum", "vilakkamaga", "ellorum",
+  "ellaarum", "ellarum", "konjam", "aanaal", "aamam", "illai", "epdi", "kavanamaka",
+  "kavanamahavum", "kavanamakavum", "kavanamaaka", "nokki", "ilankaiyai", "ilankaikku",
+  "ilankai", "adutha", "nadanthalum", "arugil", "arukil", "mukkiyam", "mukkiyamaanathu",
+  "pinvaangukirathu", "pinvaanguvathaahavum", "ulvaangukirathu", "echcharikkai",
+  "echariqqaiya", "idhu", "ithu", "indha", "intha", "patriya", "pathiyaana",
+  "therivikkappattullathu", "kurippidappattullathu", "koorappattullathu", "varum", "varalaam",
+  "vendum", "irundhaalum", "irunthaalum", "evvaaru", "anaivarum", "enru", "endru",
+]);
+
+const COMMON_ENGLISH_WORDS = new Set([
+  "the", "is", "are", "was", "were", "be", "been", "to", "of", "and", "or", "in", "on", "at",
+  "for", "with", "this", "that", "it", "you", "we", "they", "a", "an", "as", "by", "from",
+  "about", "into", "through", "during", "within", "near", "next", "hours", "weather", "alert",
+  "warning", "warns", "post", "news", "cyclone", "storm", "sea", "everyone", "stay", "safe",
+  "please", "what", "how", "will", "would", "could", "should", "may", "can", "also", "all",
+  "their", "there", "these", "those", "has", "have", "had", "not", "no", "yes", "very",
+]);
+
 const PATTERNS: Array<[string, RegExp]> = [
   ["url", /https?:\/\/[^\s)]+/gi],
   ["email", /[\w.+-]+@[\w-]+\.[\w.-]+/g],
@@ -36,6 +79,71 @@ function countScripts(text: string): Record<string, number> {
     }
   }
   return counts;
+}
+
+function romanizedWords(text: string): string[] {
+  return text.toLowerCase().match(/[a-z]+/g) ?? [];
+}
+
+/** Validates script purity and Singlish/Tanglish language boundaries. */
+export function validateLanguageMatch(
+  translated: string,
+  targetLanguage: string,
+  options: { requireNonEnglish?: boolean } = {},
+): ValidationResult {
+  const issues: string[] = [];
+  const trimmed = translated.trim();
+  if (!trimmed) {
+    return { ok: false, issues: ["empty_translation"] };
+  }
+
+  const counts = countScripts(trimmed);
+  const allowedIndic = targetLanguage === "si" || targetLanguage === "ta"
+    ? new Set([targetLanguage])
+    : new Set<string>();
+
+  for (const [script, n] of Object.entries(counts)) {
+    if (script !== "latin" && n > 0 && !allowedIndic.has(script)) {
+      issues.push(`unexpected_script:${script}(${n})`);
+    }
+  }
+
+  const hasLetters = /\p{L}/u.test(trimmed);
+  if ((targetLanguage === "si" || targetLanguage === "ta") && hasLetters) {
+    if ((counts[targetLanguage] ?? 0) === 0) {
+      issues.push(`missing_target_script:${targetLanguage}`);
+    }
+  }
+  if ((targetLanguage === "ta-Latn" || targetLanguage === "si-Latn" || targetLanguage === "en") && hasLetters) {
+    if ((counts.latin ?? 0) === 0) {
+      issues.push("missing_latin_script");
+    }
+  }
+
+  if (targetLanguage === "ta-Latn" || targetLanguage === "si-Latn") {
+    const words = romanizedWords(trimmed);
+    const siHits = words.filter((w) => SINGLISH_ONLY_MARKERS.has(w));
+    const taHits = words.filter((w) => TANGLISH_ONLY_MARKERS.has(w));
+    const enHits = words.filter((w) => COMMON_ENGLISH_WORDS.has(w));
+
+    if (targetLanguage === "ta-Latn") {
+      if (siHits.length >= 2 || (siHits.length >= 1 && taHits.length === 0)) {
+        issues.push(`wrong_romanized_language:singlish_in_tanglish(${[...new Set(siHits)].slice(0, 5).join(",")})`);
+      }
+      if (options.requireNonEnglish && words.length >= 5 && taHits.length === 0 && enHits.length >= Math.ceil(words.length * 0.45)) {
+        issues.push("english_drift_in_tanglish");
+      }
+    } else {
+      if (taHits.length >= 2 || (taHits.length >= 1 && siHits.length === 0)) {
+        issues.push(`wrong_romanized_language:tanglish_in_singlish(${[...new Set(taHits)].slice(0, 5).join(",")})`);
+      }
+      if (options.requireNonEnglish && words.length >= 5 && siHits.length === 0 && enHits.length >= Math.ceil(words.length * 0.45)) {
+        issues.push("english_drift_in_singlish");
+      }
+    }
+  }
+
+  return { ok: issues.length === 0, issues };
 }
 
 /** Pulls out tokens that must survive translation unchanged. */
@@ -71,27 +179,9 @@ export function validateTranslation(
   }
 
   if (targetLanguage) {
-    const counts = countScripts(translated);
-    const allowedIndic = targetLanguage === "si" || targetLanguage === "ta"
-      ? new Set([targetLanguage])
-      : new Set<string>();
-
-    for (const [script, n] of Object.entries(counts)) {
-      if (script !== "latin" && n > 0 && !allowedIndic.has(script)) {
-        issues.push(`unexpected_script:${script}(${n})`);
-      }
-    }
-
-    const hasLetters = /\p{L}/u.test(original);
-    if ((targetLanguage === "si" || targetLanguage === "ta") && hasLetters) {
-      if ((counts[targetLanguage] ?? 0) === 0) {
-        issues.push(`missing_target_script:${targetLanguage}`);
-      }
-    }
-    if ((targetLanguage === "ta-Latn" || targetLanguage === "si-Latn" || targetLanguage === "en") && hasLetters) {
-      if ((counts.latin ?? 0) === 0) {
-        issues.push("missing_latin_script");
-      }
+    const langCheck = validateLanguageMatch(translated, targetLanguage);
+    for (const issue of langCheck.issues) {
+      if (!issues.includes(issue)) issues.push(issue);
     }
   }
 

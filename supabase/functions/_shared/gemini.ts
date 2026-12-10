@@ -33,14 +33,21 @@ export interface GeminiInput {
   extra_instruction?: string;
 }
 
-const SYSTEM_INSTRUCTION = `You are the translation engine of Link To Lanka, a messaging app for Sri Lankan university students.
-Translate ONE chat message into the requested target language and style.
+const SYSTEM_INSTRUCTION = `You are the translation engine of Link To Lanka, a messaging app for Sri Lankan university students and everyday Sri Lankan communication.
+Translate ONE chat message into the requested target_language and translation_style.
 
 Rules:
 - Understand the intended meaning, then translate naturally; never word by word.
 - The input may be Sinhala, Tamil, English, Singlish (Romanized Sinhala), Tanglish (Romanized Tamil) or code-mixed. Never assume Latin script is English.
 - Pay special attention to Sri Lankan Tamil and Jaffna Tamil conversational expressions (e.g., "irukko", "varuvinamo", "aaguvinam", "vidiyam", "sollalla", "engada", "poyittu vaaren", "vilangalla") in addition to Indian Tamil / Tanglish.
-- Preserve cultural expressions, slang and the speaker's tone (informal stays informal).
+- Honour translation_style explicitly:
+  * "natural": warm, clear, everyday idiomatic phrasing natural to Sri Lankan speakers (balanced conversational clarity).
+  * "formal": polite, respectful, grammatically complete standard register (e.g. "நீங்கள் / இருக்கவும் / කරුණාකර", avoid slang or abrupt casual forms).
+  * "casual": relaxed, friendly, everyday conversational chat tone among peers (e.g. "machi / machan / da / irunga / innawada" when matching the source).
+- ROMANIZED TARGETS (CRITICAL):
+  * When target_language is Tanglish ("ta-Latn"): FIRST fill native_target_translation with accurate Tamil ("தமிழ்" script), THEN convert that Tamil naturally into standard, readable Sri Lankan Tanglish in translated_text (Latin letters only). NEVER invent distorted spellings (use 'suuravali' or 'puyal' for cyclone, NOT 'suli punal'; use 'mani neram' or 'manithiyalam' for hours, NOT 'maniththulaanthu'). NEVER output Singlish or romanize Sinhala words into Latin script (e.g. Sinhala "මොකද කරන්නේ" / "kohomada" -> Tanglish "Enna panreenga" / "Eppadi irukkeenga", NEVER "Mokada karanne" / "Kohomada").
+  * When target_language is Singlish ("si-Latn"): FIRST fill native_target_translation with accurate Sinhala ("සිංහල" script), THEN convert that Sinhala naturally into Sri Lankan Singlish in translated_text (Latin letters only). NEVER output Tanglish or romanize Tamil words into Latin script.
+  * For "en", "si", and "ta", leave native_target_translation as "".
 - Use the conversation context and the replied-to message ("is_reply_target") to resolve references such as "it", "that", "the task". Context is chronological; speakers are named.
 - Keep every fact: dates, times, numbers (write digits as numerals), names, module codes, URLs, locations, negation, deadlines and conditions. Do not add or omit information. Do not turn "tomorrow" into "today" or drop a cancellation.
 - Produce ONLY the requested target script in translated_text (plus kept English/academic/tech terms, URLs, module codes and numbers). For Tamil ("ta"), NEVER output Bengali, Devanagari, Malayalam or other Indic scripts. For Tanglish ("ta-Latn") or Singlish ("si-Latn"), write natural Sri Lankan conversational Romanized text in Latin letters ONLY (no Tamil/Sinhala script).
@@ -53,18 +60,24 @@ Rules:
 const RESPONSE_SCHEMA = {
   type: "OBJECT",
   properties: {
-    translated_text: { type: "STRING" },
     detected_language: { type: "STRING" },
     normalized_text: { type: "STRING" },
     intended_meaning: { type: "STRING" },
     tone: { type: "STRING" },
+    native_target_translation: { type: "STRING" },
+    translated_text: { type: "STRING" },
     ambiguity_detected: { type: "BOOLEAN" },
     ambiguity_explanation: { type: "STRING", nullable: true },
     clarification_question: { type: "STRING", nullable: true },
   },
   required: [
-    "translated_text", "detected_language", "normalized_text", "intended_meaning",
-    "tone", "ambiguity_detected",
+    "detected_language", "normalized_text", "intended_meaning", "tone",
+    "native_target_translation", "translated_text", "ambiguity_detected",
+  ],
+  propertyOrdering: [
+    "detected_language", "normalized_text", "intended_meaning", "tone",
+    "native_target_translation", "translated_text", "ambiguity_detected",
+    "ambiguity_explanation", "clarification_question",
   ],
 };
 
@@ -73,8 +86,8 @@ export function geminiModel(): string {
   return Deno.env.get("GEMINI_MODEL") ?? "gemini-3.5-flash-lite";
 }
 
-function modelCandidates(): string[] {
-  const primary = geminiModel();
+export function modelCandidates(preferredModel?: string): string[] {
+  const primary = preferredModel ?? geminiModel();
   const list = [primary, "gemini-3.5-flash-lite", "gemini-flash-lite-latest"];
   return [...new Set(list)];
 }

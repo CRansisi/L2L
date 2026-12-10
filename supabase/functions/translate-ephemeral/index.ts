@@ -59,7 +59,7 @@ Deno.serve(handle(async (req) => {
       is_reply_target: Boolean(item.is_reply_target),
     }));
 
-  const out = await translateWithGemini({
+  const baseInput = {
     original_text: text,
     normalized_text: routed.model?.normalized_text ?? null,
     detected_source_language: detection.language,
@@ -69,9 +69,23 @@ Deno.serve(handle(async (req) => {
     expressions,
     target_language: targetLanguage,
     translation_style: translationStyle,
-  });
+  };
 
-  const check = validateTranslation(text, out.translated_text, targetLanguage);
+  let out = await translateWithGemini(baseInput);
+  let check = validateTranslation(text, out.translated_text, targetLanguage);
+  if (!check.ok) {
+    try {
+      out = await translateWithGemini({
+        ...baseInput,
+        extra_instruction:
+          `A previous attempt failed validation (${check.issues.join(", ")}). ` +
+          `CRITICAL: Produce ONLY genuine "${targetLanguage}" output in ${translationStyle} style (for ta-Latn, write natural Tanglish—never Singlish; for si-Latn, write natural Singlish—never Tanglish; never leak wrong Indic scripts) and preserve all numbers, times, codes and URLs.`,
+      });
+      check = validateTranslation(text, out.translated_text, targetLanguage);
+    } catch {
+      // Fall back to check result below.
+    }
+  }
   if (!check.ok) {
     return json({
       translated_text: text,

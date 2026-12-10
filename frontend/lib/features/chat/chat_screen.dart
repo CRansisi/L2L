@@ -1889,6 +1889,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                           bubble = MessageBubble(
                             key: messageKey,
                             message: message,
+                            conversationId: widget.chatId,
                             isGroup: isGroup,
                             showSenderAvatar: showSenderHeader,
                             showSenderName: showSenderHeader,

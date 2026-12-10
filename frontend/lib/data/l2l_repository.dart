@@ -3377,6 +3377,7 @@ final coveredActors = {
     String? targetLanguage,
     String? conversationId,
     String? cacheKey,
+    bool forceRefresh = false,
   }) async {
     final me = await _myProfile();
     final chatOverrideLang = conversationId != null
@@ -3388,10 +3389,10 @@ final coveredActors = {
     final style = (me['preferred_translation_style'] as String?) ?? 'natural';
 
     final effectiveKey = cacheKey != null && cacheKey.isNotEmpty
-        ? 'l2l_img_tr_v1_${cacheKey}_${lang}_$style'
+        ? 'l2l_img_tr_v2_${cacheKey}_${lang}_$style'
         : null;
 
-    if (effectiveKey != null) {
+    if (!forceRefresh && effectiveKey != null) {
       final mem = _imageTranslationCache[effectiveKey];
       if (mem != null) return mem;
       try {
