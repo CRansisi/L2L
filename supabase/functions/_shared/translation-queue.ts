@@ -141,7 +141,8 @@ async function processJob(db: SupabaseClient, job: Job): Promise<"done" | "retry
         result = await translateWithGemini({
           ...baseInput,
           extra_instruction:
-            `A previous attempt failed validation (${validation.issues.join(", ")}). Use ONLY the requested target script (never leak Bengali/Devanagari/other scripts) and preserve all numbers, times, codes and URLs exactly.`,
+            `A previous attempt failed validation (${validation.issues.join(", ")}). ` +
+            `CRITICAL: Produce ONLY genuine "${job.target_language}" output (for ta-Latn, translate meaning into Tamil first and write natural Tanglish—NEVER output Singlish/Sinhala words; for si-Latn, write natural Singlish—NEVER Tanglish/Tamil words; never leak Bengali/Devanagari/other scripts) and preserve all numbers, times, codes and URLs exactly.`,
         });
         validation = validateTranslation(message.original_text, result.translated_text, job.target_language);
       } catch { /* keep first result, flagged below */ }

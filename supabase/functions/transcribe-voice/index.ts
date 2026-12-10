@@ -1,6 +1,6 @@
 import { requireUser } from "../_shared/auth.ts";
 import { handle, HttpError, json } from "../_shared/error-handler.ts";
-import { geminiModel, LANGUAGE_NAMES } from "../_shared/gemini.ts";
+import { LANGUAGE_NAMES, modelCandidates } from "../_shared/gemini.ts";
 import { userClient } from "../_shared/supabase.ts";
 import { validateTranslation } from "../_shared/translation-validation.ts";
 
@@ -75,6 +75,9 @@ Deno.serve(handle(async (req) => {
   const targetLanguage = typeof body?.target_language === "string" && body.target_language.trim()
     ? body.target_language.trim()
     : "en";
+  const translationStyle = typeof body?.translation_style === "string" && body.translation_style.trim()
+    ? body.translation_style.trim()
+    : "natural";
   const conversationId = typeof body?.conversation_id === "string" ? body.conversation_id : null;
 
   if (!audioBase64 || audioBase64.length < 100) {
@@ -129,40 +132,51 @@ Deno.serve(handle(async (req) => {
     task: "transcribe_and_translate_voice_snippet",
     target_language: LANGUAGE_NAMES[targetLanguage] ?? targetLanguage,
     target_language_code: targetLanguage,
+    translation_style: translationStyle,
     recent_conversation_context: recentContext,
   };
 
-  let res: Response;
-  try {
-    res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${geminiModel()}:generateContent`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: SYSTEM_INSTRUCTION }] },
-          contents: [
-            {
-              role: "user",
-              parts: [
-                { text: JSON.stringify(promptPayload) },
-                { inlineData: { mimeType, data: audioBase64 } },
-              ],
+  let res: Response | null = null;
+  for (const model of modelCandidates()) {
+    try {
+      res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: SYSTEM_INSTRUCTION }] },
+            contents: [
+              {
+                role: "user",
+                parts: [
+                  { text: JSON.stringify(promptPayload) },
+                  { inlineData: { mimeType, data: audioBase64 } },
+                ],
+              },
+            ],
+            generationConfig: {
+              temperature: 0.2,
+              responseMimeType: "application/json",
+              responseSchema: RESPONSE_SCHEMA,
             },
-          ],
-          generationConfig: {
-            temperature: 0.2,
-            responseMimeType: "application/json",
-            responseSchema: RESPONSE_SCHEMA,
-          },
-        }),
-        signal: AbortSignal.timeout(Number(Deno.env.get("GEMINI_TIMEOUT_MS") ?? 25000)),
-      },
-    );
-  } catch {
-    throw new HttpError(504, "voice_processing_timeout");
+          }),
+          signal: AbortSignal.timeout(Number(Deno.env.get("GEMINI_TIMEOUT_MS") ?? 25000)),
+        },
+      );
+    } catch {
+      res = null;
+      continue;
+    }
+    if (res.ok) break;
+    if (res.status !== 429 && res.status !== 503 && res.status !== 404) {
+      break;
+    }
   }
 
+  if (!res) {
+    throw new HttpError(504, "voice_processing_timeout");
+  }
   if (!res.ok) {
     throw new HttpError(res.status === 429 ? 429 : 502, `gemini_http_${res.status}`);
   }
