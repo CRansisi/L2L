@@ -16,6 +16,7 @@ const SYSTEM_INSTRUCTION =
   "2. If there is NO readable text in the image (for example, a plain selfie or landscape photo), set has_text=false and return empty strings for extracted_text, translated_text, and summary. " +
   "3. If readable text exists, set has_text=true, identify detected_language (e.g. 'Tamil', 'Sinhala', 'English', 'Tamil + English', 'Sinhala + English'), put the faithfully transcribed text in extracted_text, translate the full meaning naturally into the requested target_language in translated_text (preserving line breaks, names, dates, venues, and numbers), and write a crisp 1-2 sentence summary in target_language explaining what the poster/photo is about. " +
   "4. Respect Sri Lankan Tamil (Jaffna/Colombo), Sinhala, and local cultural context. Never hallucinate text that is not visible in the image. " +
+  "5. NEVER phonetically transliterate ordinary source-language words into the target script (for example, translate Sinhala 'පුවත්' into Tamil as 'செய்தி', NEVER 'புவத்'). Only transliterate proper nouns such as place names, people, or brand names. " +
   "Return ONLY valid JSON matching the schema.";
 
 const RESPONSE_SCHEMA = {
@@ -120,7 +121,7 @@ Deno.serve(handle(async (req) => {
             },
           ],
           generationConfig: {
-            temperature: 0.15,
+            temperature: 0.1,
             responseMimeType: "application/json",
             responseSchema: RESPONSE_SCHEMA,
           },
