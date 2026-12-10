@@ -1439,25 +1439,21 @@ final avatarOverrides = initial[4];
   }
 
   /// Matches the caller's device phone book against registered L2L users via
-  /// `match_contacts_by_phone`, returning ONLY users present on the device and
-  /// displaying each contact using the name saved on the device owner's phone.
+  /// `match_contacts_by_phone`, and merges any explicitly saved `user_contacts`
+  /// so ONLY known/saved contacts using Link2Lanka are returned.
   Future<List<Contact>> matchDeviceContacts(
     Map<String, String> phoneToSavedName,
   ) async {
-    if (phoneToSavedName.isEmpty) {
-      return const [];
-    }
-    final rows = await _client.rpc(
-      'match_contacts_by_phone',
-      params: {'p_phones': phoneToSavedName.keys.toList()},
-    ) as List;
     final overrides = await _savedContactsMap();
     final avatarOverrides = await _contactAvatarOverridesMap();
-    final matched = <Contact>[];
-    for (final dynamic r in rows) {
-      final row = r as Map<String, dynamic>;
-      final id = row['id'] as String;
-      final phone = row['phone'] as String?;
+    final byId = <String, Contact>{};
+
+    Contact buildContact(
+      String id,
+      String fallbackName,
+      String? phone,
+      String? rawAvatar,
+    ) {
       final suffix = _phoneSuffix(phone);
       final deviceName = suffix.isNotEmpty ? (phoneToSavedName[suffix] ?? '') : '';
       final override = overrides[id];
@@ -1465,7 +1461,69 @@ final avatarOverrides = initial[4];
           ? override.name
           : deviceName.isNotEmpty
               ? deviceName
-              : ((row['display_name'] as String?) ?? '');
+              : fallbackName;
+      String? avatar;
+      if (avatarOverrides.containsKey(id)) {
+        final overridden = avatarOverrides[id]!.trim();
+        avatar = overridden.isEmpty ? null : overridden;
+      } else {
+        avatar = rawAvatar?.trim();
+        if (avatar != null && avatar.isEmpty) {
+          avatar = null;
+        }
+      }
+      return Contact(id: id, name: resolvedName, photoPath: avatar);
+    }
+
+    if (phoneToSavedName.isNotEmpty) {
+      final rows = await _client.rpc(
+        'match_contacts_by_phone',
+        params: {'p_phones': phoneToSavedName.keys.toList()},
+      ) as List;
+      for (final dynamic r in rows) {
+        final row = r as Map<String, dynamic>;
+        final id = row['id'] as String;
+        byId[id] = buildContact(
+          id,
+          (row['display_name'] as String?) ?? '',
+          row['phone'] as String?,
+          row['avatar_url'] as String?,
+        );
+      }
+    }
+
+    try {
+      final saved = await listSavedContacts(includeDemo: false);
+      for (final c in saved) {
+        byId.putIfAbsent(c.id, () => c);
+      }
+    } catch (_) {
+      // Best-effort merge when user_contacts RPC is unavailable.
+    }
+
+    final matched = byId.values.toList()
+      ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    return matched;
+  }
+
+  /// Returns ONLY contacts saved by the current user (`user_contacts`), plus
+  /// the designated Demo Contact on Web when [includeDemo] is true.
+  Future<List<Contact>> listSavedContacts({bool includeDemo = false}) async {
+    final rows = await _client.rpc(
+      'list_saved_contacts',
+      params: {'p_include_demo': includeDemo},
+    ) as List;
+    final overrides = await _savedContactsMap();
+    final avatarOverrides = await _contactAvatarOverridesMap();
+    final result = <Contact>[];
+    for (final dynamic r in rows) {
+      final row = r as Map<String, dynamic>;
+      final id = row['id'] as String;
+      final override = overrides[id];
+      final serverName = (row['display_name'] as String?) ?? '';
+      final name = (override != null && override.name.isNotEmpty)
+          ? override.name
+          : serverName;
       String? avatar;
       if (avatarOverrides.containsKey(id)) {
         final overridden = avatarOverrides[id]!.trim();
@@ -1476,10 +1534,49 @@ final avatarOverrides = initial[4];
           avatar = null;
         }
       }
-      matched.add(Contact(id: id, name: resolvedName, photoPath: avatar));
+      result.add(Contact(id: id, name: name, photoPath: avatar));
     }
-    matched.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
-    return matched;
+    return result;
+  }
+
+  /// Looks up a registered Link2Lanka user by exact phone number (never exposes
+  /// a public directory), saves them in `user_contacts`, and returns the Contact.
+  Future<Contact> addContactByPhone({
+    required String name,
+    required String phone,
+  }) async {
+    final uid = userId;
+    if (uid == null) {
+      throw Exception('Not signed in');
+    }
+    final cleanName = name.trim();
+    final cleanPhone = phone.trim();
+    final rows = await _client.rpc(
+      'add_contact_by_phone',
+      params: {
+        'p_phone': cleanPhone,
+        'p_custom_name': cleanName.isEmpty ? null : cleanName,
+      },
+    ) as List;
+    if (rows.isEmpty) {
+      throw Exception('user_not_found');
+    }
+    final row = rows.first as Map<String, dynamic>;
+    final id = row['id'] as String;
+    final resolvedName = (row['display_name'] as String?) ?? cleanName;
+    final resolvedPhone = (row['phone'] as String?) ?? cleanPhone;
+    final avatar = (row['avatar_url'] as String?)?.trim();
+    await LocalPreferences.saveSavedContact(
+      uid,
+      contactUserId: id,
+      name: resolvedName,
+      phone: resolvedPhone,
+    );
+    return Contact(
+      id: id,
+      name: resolvedName,
+      photoPath: (avatar != null && avatar.isNotEmpty) ? avatar : null,
+    );
   }
 
   Future<List<Contact>> searchUsers([String query = '']) async {

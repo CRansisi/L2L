@@ -7,17 +7,17 @@
 ## Key Features
 
 ### Multilingual AI Translation
-- **Per-User Language Delivery:** Every user writes in their preferred language or Romanized script, and each participant reads messages in their own language (global setting or per-chat override) with `natural` / `formal` tone options, a `Show original` / `Hide original` toggle, and one-tap retry if a translation fails.
-- **Context-Aware Translation (`CONTEXT_MAX_AGE_HOURS = 3`):** Uses up to the last 5 messages in the same chat within a 3-hour session window (plus any replied-to message regardless of age) and a seeded Sri Lankan Sinhala, Singlish, and Sri Lankan/Jaffna Tamil expression dictionary (`linguistic_expressions`), while preserving numbers, URLs, and code terms.
+- **Per-User Language & Style Delivery:** Every user writes in their preferred language or Romanized script, and each participant reads messages in their own language (global setting or per-chat override) with `natural` / `formal` / `casual` styles, a `Show original` / `Hide original` toggle, and one-tap retry if a translation fails.
+- **Context-Aware Translation & Script Bridge (`CONTEXT_MAX_AGE_HOURS = 3`):** Uses up to the last 5 messages in the same chat within a 3-hour session window (plus any replied-to message regardless of age) and a seeded Sri Lankan Sinhala, Singlish, and Sri Lankan/Jaffna Tamil expression dictionary (`linguistic_expressions`), preserves protected tokens (URLs, emails, module codes, numbers), and enforces a native-script bridge + Singlish/Tanglish validation guard.
 - **Voice Snippets (`transcribe-voice`):** Record a short Sinhala, Tamil, or English voice snippet, review the detected transcription and intended meaning, and send translated text.
-- **Photo Text Translation (`translate-image`):** Tap translate on any shared photo to extract and translate printed/handwritten text (banners, signs, notices, menus) via Gemini Vision with summary, translation, and collapsible original text.
+- **Photo Text Translation (`translate-image`):** Tap **Translate photo** on any shared image or full-screen viewer photo to OCR and translate printed/handwritten text (banners, signs, notices, menus) via Gemini Vision with summary, style-aware translation, collapsible original text, and on-device caching (`Re-translate` refresh included).
 
 ### Chat, Groups, Media & Privacy
 - **Home & Search:** Single-row filter pills (`All`, `Unread`, `Favourites`, `Groups`) with unread chat counts, live search across active chats and Link2Lanka contacts (without promoting unchatted contacts onto Home), and long-press multi-select to **Pin**, **Mute**, or **Delete** chats (with **Also leave group** for groups).
 - **Direct & Group Messaging:** Replies, forwarding, starring, copying, deleting, `@mentions` (with `@all` and member picker), pinned message top banner (with photo thumbnails), and non-intrusive phone-number change notices with **Add to contacts** / **Message new number** actions.
 - **Group Administration:** Create groups, edit group info/photo, view full-screen profile photos, manage `owner` / `admin` / `member` roles, share and preview invite links, and view group event timelines.
 - **Media, Documents & Storage:** Camera capture, multi-photo gallery preview/crop, full-screen viewer with external sharing, Web + native Android document attachments (`ACTION_OPEN_DOCUMENT` + `FileProvider`), and **Manage Storage** breakdown (Messages, Photos, Voice, Documents).
-- **Account, Contacts & Notifications:** Email OTP sign-in/registration with strict one-phone-number-per-account enforcement (`check_phone_email_availability`), privacy-preserving device address-book matching on mobile (`match_contacts_by_phone`; directory search fallback on Web), profile editing, 3-step phone number change, blocking, and configurable sound/vibration/LED notifications.
+- **Account, Contacts & Notifications:** Email OTP sign-in/registration with strict one-phone-number-per-account enforcement (`check_phone_email_availability`), privacy-preserving device address-book matching on mobile (`match_contacts_by_phone`), exact-phone in-app contact adding (`add_contact_by_phone`), Web-safe saved-contact discovery (`list_saved_contacts` with a dedicated `Link2Lanka Demo` contact), profile editing, 3-step phone number change, blocking, and configurable sound/vibration/LED notifications.
 - **Offline Cache & Opt-In E2EE:** Locally caches the chat list and recent messages per chat (`ChatLocalCache`) for fast startup and offline viewing, plus an optional **End-to-End Encrypted Mode** (`Settings → Chat History`) encrypting messages on-device (`X25519 + HKDF-SHA256 + AES-256-GCM`) and translating decrypted snippets statelessly via `translate-ephemeral`.
 
 ---
@@ -154,14 +154,17 @@ L2L/
 | `20261207000001_e2ee_public_keys.sql` | `profiles.e2ee_public_key` column for client-side X25519 E2EE |
 | `20261208000001_handle_new_user_phone_metadata.sql` | Populates `profiles.phone` from signup metadata during Email OTP registration |
 | `20261208000002_unique_phone_per_account.sql` | Unique phone index across `profiles` and pre-OTP `check_phone_email_availability` RPC |
+| `20261210000001_public_avatars_and_storage.sql` | Public `avatars` and private `attachments` Supabase Storage buckets with RLS policies |
+| `20261210000002_grant_public_table_permissions.sql` | Explicit PostgreSQL `GRANT` permissions for `authenticated`, `anon`, and `service_role` |
+| `20261210000003_saved_contacts_and_web_demo.sql` | `add_contact_by_phone`, `list_saved_contacts`, and locked-down `search_users` RPCs |
 
 ### Edge Function Secrets (`supabase/.env.example`)
 
 | Secret | Description | Default |
 |---|---|---|
 | `GEMINI_API_KEY` | Google Gemini API key (**required**, never commit) | — |
-| `GEMINI_MODEL` | Primary Gemini model ID | `gemini-2.5-flash` |
-| `GEMINI_VISION_MODEL` | Optional vision model override for `translate-image` | Falls back to `GEMINI_MODEL` (or `gemini-3.5-flash-lite`) |
+| `GEMINI_MODEL` | Primary Gemini model ID (with `gemini-flash-lite-latest` fallback) | `gemini-3.5-flash-lite` |
+| `GEMINI_VISION_MODEL` | Optional vision model override for `translate-image` | Falls back to `GEMINI_MODEL` (`gemini-3.5-flash-lite`) |
 | `CONTEXT_WINDOW` | Max previous messages included in translation context | `5` |
 | `CONTEXT_MAX_AGE_HOURS` | Session time boundary in hours (older context dropped) | `3` |
 | `GEMINI_TIMEOUT_MS` | Timeout per Gemini API call (ms) | `20000` |
@@ -212,7 +215,7 @@ cd frontend
 flutter run -d chrome --web-port 8080 --dart-define-from-file=dart_defines.json
 ```
 
-*(Note: On Web, native device address-book access is unavailable, so Contacts falls back to directory search for browser testing; strict device-contact matching runs on Android/iOS.)*
+*(Note: On Web, native phone-book access is unavailable, so Contacts shows only explicitly saved contacts added via exact phone number plus the `Link2Lanka Demo` contact—never unrelated registered accounts.)*
 
 ### 4. Build Android Release APK
 

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/utils/device_contacts_service.dart';
@@ -12,11 +13,11 @@ final contactsPermissionProvider = StateProvider<DeviceContactsPermission>(
 
 /// On Android/iOS: reads the device owner's phone book (with READ_CONTACTS
 /// permission), matches phone numbers against L2L users via
-/// `match_contacts_by_phone`, and displays ONLY matched device contacts using
-/// the name saved on the device.
+/// `match_contacts_by_phone`, and merges explicitly saved contacts.
 ///
-/// On Web/Desktop (where no native phone book exists): falls back to
-/// `search_users` so browser testing continues working cleanly.
+/// On Web/Desktop (where no native phone book exists): returns ONLY contacts
+/// the user explicitly saved via phone number plus the designated Demo Contact
+/// (`list_saved_contacts(p_include_demo: true)`) — never all registered users.
 class ContactsNotifier extends Notifier<List<Contact>> {
   @override
   List<Contact> build() {
@@ -40,14 +41,14 @@ class ContactsNotifier extends Notifier<List<Contact>> {
         ref.read(contactsPermissionProvider.notifier).state =
             deviceResult.permission;
         if (deviceResult.permission != DeviceContactsPermission.granted) {
-          state = const [];
+          state = await repo.listSavedContacts(includeDemo: false);
           return;
         }
         state = await repo.matchDeviceContacts(deviceResult.phoneToSavedName);
       } else {
         ref.read(contactsPermissionProvider.notifier).state =
             DeviceContactsPermission.unsupported;
-        state = await repo.searchUsers();
+        state = await repo.listSavedContacts(includeDemo: kIsWeb);
       }
     } catch (_) {
       // keep previous list

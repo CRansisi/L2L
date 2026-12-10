@@ -8,6 +8,7 @@ import '../../core/router/route_names.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_text_styles.dart';
 import '../../core/utils/device_contacts_service.dart';
+import '../../core/utils/phone_countries.dart';
 import '../../data/l2l_repository.dart';
 import '../../providers/contacts_provider.dart';
 import '../../providers/backend_providers.dart';
@@ -112,6 +113,173 @@ class _ContactsScreenState extends ConsumerState<ContactsScreen> {
     );
   }
 
+  Future<void> _openAddContactDialog() async {
+    final repo = ref.read(repositoryProvider);
+    if (repo == null || !repo.isSignedIn) {
+      return;
+    }
+    final nameController = TextEditingController();
+    final phoneController = TextEditingController();
+    var selectedCountry = PhoneCountries.sriLanka;
+    var saving = false;
+    String? dialogError;
+
+    final addedName = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('Add contact'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text(
+                  'Enter the name and phone number of someone registered on Link2Lanka.',
+                  style: TextStyle(fontSize: 13, color: AppColors.textSecondary),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: nameController,
+                  textCapitalization: TextCapitalization.words,
+                  decoration: const InputDecoration(
+                    labelText: AppStrings.name,
+                    prefixIcon: Icon(Icons.person_outline),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<CountryDialCode>(
+                  initialValue: selectedCountry,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Country code',
+                    prefixIcon: Icon(Icons.public),
+                  ),
+                  items: [
+                    for (final c in PhoneCountries.supported)
+                      DropdownMenuItem(
+                        value: c,
+                        child: Text(c.displayLabel),
+                      ),
+                  ],
+                  onChanged: saving
+                      ? null
+                      : (c) {
+                          if (c != null) {
+                            setDialogState(() => selectedCountry = c);
+                          }
+                        },
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: phoneController,
+                  keyboardType: TextInputType.phone,
+                  decoration: const InputDecoration(
+                    labelText: AppStrings.phoneNumber,
+                    hintText: '771234567',
+                    prefixIcon: Icon(Icons.phone_outlined),
+                  ),
+                ),
+                if (dialogError != null) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    dialogError!,
+                    style: const TextStyle(color: AppColors.error, fontSize: 12.5),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: saving ? null : () => Navigator.pop(dialogContext),
+              child: const Text(AppStrings.cancel),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(minimumSize: const Size(84, 40)),
+              onPressed: saving
+                  ? null
+                  : () async {
+                      final name = nameController.text.trim();
+                      final rawPhone = phoneController.text.trim();
+                      final digits = rawPhone.replaceAll(RegExp(r'\D'), '');
+                      if (name.isEmpty) {
+                        setDialogState(
+                          () => dialogError = 'Please enter a contact name.',
+                        );
+                        return;
+                      }
+                      if (digits.length < 7) {
+                        setDialogState(
+                          () => dialogError = 'Enter a valid phone number.',
+                        );
+                        return;
+                      }
+                      final formattedPhone = rawPhone.startsWith('+')
+                          ? '+$digits'
+                          : '${selectedCountry.dialCode}${digits.startsWith('0') ? digits.substring(1) : digits}';
+                      setDialogState(() {
+                        saving = true;
+                        dialogError = null;
+                      });
+                      try {
+                        final added = await repo.addContactByPhone(
+                          name: name,
+                          phone: formattedPhone,
+                        );
+                        if (DeviceContactsService.isSupported) {
+                          await DeviceContactsService.updateOrCreateContact(
+                            oldName: '',
+                            oldPhone: '',
+                            newName: added.name,
+                            newPhone: formattedPhone,
+                          );
+                        }
+                        if (dialogContext.mounted) {
+                          Navigator.pop(dialogContext, added.name);
+                        }
+                      } catch (e) {
+                        final msg = e.toString().toLowerCase();
+                        setDialogState(() {
+                          saving = false;
+                          if (msg.contains('user_not_found')) {
+                            dialogError =
+                                'No Link2Lanka account found with that phone number.';
+                          } else if (msg.contains('invalid_phone_number')) {
+                            dialogError = 'Enter a valid phone number.';
+                          } else {
+                            dialogError = AppStrings.actionFailed;
+                          }
+                        });
+                      }
+                    },
+              child: saving
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const Text('Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+    nameController.dispose();
+    phoneController.dispose();
+    if (addedName != null && mounted) {
+      await ref.read(contactsProvider.notifier).refresh();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Added $addedName to contacts.')),
+        );
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final contacts = ref.watch(contactsProvider);
@@ -127,6 +295,11 @@ class _ContactsScreenState extends ConsumerState<ContactsScreen> {
       appBar: AppBar(
         title: const Text(AppStrings.contacts),
         actions: [
+          IconButton(
+            tooltip: 'Add contact',
+            onPressed: _openAddContactDialog,
+            icon: const Icon(Icons.person_add_alt_1_outlined),
+          ),
           IconButton(
             tooltip: 'Sync contacts',
             onPressed: () => ref.read(contactsProvider.notifier).refresh(),
@@ -159,7 +332,7 @@ class _ContactsScreenState extends ConsumerState<ContactsScreen> {
               ),
             ),
           Expanded(
-            child: needsPermission
+            child: needsPermission && visibleContacts.isEmpty
                 ? EmptyState(
                     message: AppStrings.contactsDenied,
                     icon: Icons.contacts_outlined,
@@ -181,6 +354,8 @@ class _ContactsScreenState extends ConsumerState<ContactsScreen> {
                             ? AppStrings.noContacts
                             : AppStrings.noResults,
                         icon: Icons.people_outline,
+                        actionLabel: _query.isEmpty ? 'Add contact' : null,
+                        onAction: _query.isEmpty ? _openAddContactDialog : null,
                       )
                     : RefreshIndicator(
                         onRefresh: () =>
