@@ -69,8 +69,14 @@ const RESPONSE_SCHEMA = {
 };
 
 export function geminiModel(): string {
-  // Configurable. Verify the current model id in Google AI Studio before deploying.
-  return Deno.env.get("GEMINI_MODEL") ?? "gemini-2.5-flash";
+  // Default to high-quota flash-lite for real-time group chat responsiveness.
+  return Deno.env.get("GEMINI_MODEL") ?? "gemini-3.5-flash-lite";
+}
+
+function modelCandidates(): string[] {
+  const primary = geminiModel();
+  const list = [primary, "gemini-3.5-flash-lite", "gemini-flash-lite-latest"];
+  return [...new Set(list)];
 }
 
 export class GeminiError extends Error {
@@ -122,40 +128,50 @@ export async function translateWithGemini(input: GeminiInput): Promise<GeminiRes
     extra_instruction: input.extra_instruction ?? null,
   };
 
-  let res: Response;
-  try {
-    res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${geminiModel()}:generateContent`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: SYSTEM_INSTRUCTION }] },
-          contents: [{ role: "user", parts: [{ text: JSON.stringify(payload) }] }],
-          generationConfig: {
-            temperature: 0.2,
-            responseMimeType: "application/json",
-            responseSchema: RESPONSE_SCHEMA,
-          },
-        }),
-        signal: AbortSignal.timeout(Number(Deno.env.get("GEMINI_TIMEOUT_MS") ?? 20000)),
-      },
-    );
-  } catch {
-    throw new GeminiError("gemini_timeout_or_network", true);
-  }
+  let lastErr: GeminiError = new GeminiError("gemini_timeout_or_network", true);
+  for (const model of modelCandidates()) {
+    let res: Response;
+    try {
+      res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: SYSTEM_INSTRUCTION }] },
+            contents: [{ role: "user", parts: [{ text: JSON.stringify(payload) }] }],
+            generationConfig: {
+              temperature: 0.15,
+              responseMimeType: "application/json",
+              responseSchema: RESPONSE_SCHEMA,
+            },
+          }),
+          signal: AbortSignal.timeout(Number(Deno.env.get("GEMINI_TIMEOUT_MS") ?? 20000)),
+        },
+      );
+    } catch {
+      lastErr = new GeminiError("gemini_timeout_or_network", true);
+      continue;
+    }
 
-  if (!res.ok) {
-    const retryable = res.status === 429 || res.status >= 500;
-    throw new GeminiError(`gemini_http_${res.status}`, retryable);
+    if (!res.ok) {
+      const retryable = res.status === 429 || res.status >= 500;
+      lastErr = new GeminiError(`gemini_http_${res.status}`, retryable);
+      if (res.status === 429 || res.status === 503 || res.status === 404) {
+        continue;
+      }
+      throw lastErr;
+    }
+
+    const body = await res.json();
+    const text = body?.candidates?.[0]?.content?.parts?.[0]?.text;
+    if (typeof text !== "string") throw new GeminiError("gemini_empty_response", true);
+    try {
+      return validateResult(JSON.parse(text));
+    } catch (e) {
+      if (e instanceof GeminiError) throw e;
+      throw new GeminiError("gemini_bad_json", true);
+    }
   }
-  const body = await res.json();
-  const text = body?.candidates?.[0]?.content?.parts?.[0]?.text;
-  if (typeof text !== "string") throw new GeminiError("gemini_empty_response", true);
-  try {
-    return validateResult(JSON.parse(text));
-  } catch (e) {
-    if (e instanceof GeminiError) throw e;
-    throw new GeminiError("gemini_bad_json", true);
-  }
+  throw lastErr;
 }

@@ -100,8 +100,9 @@ async function processJob(db: SupabaseClient, job: Job): Promise<"done" | "retry
       .eq("id", job.id);
   };
 
-  // Same language, not code-mixed: reuse the original (no AI call).
-  if (detection.language === job.target_language && !detection.codeMixed) {
+  // Pure emoji/numbers/punctuation or same-language non-code-mixed text: no AI call needed.
+  const hasLetters = /[A-Za-z\u0D80-\u0DFF\u0B80-\u0BFF]/.test(message.original_text);
+  if (!hasLetters || (detection.language === job.target_language && !detection.codeMixed)) {
     await saveTranslation(
       { translated_text: message.original_text, normalized_text: normalizeText(message.original_text), model_identifier: "passthrough" },
       { processing_route: "passthrough", validation_status: "not_applicable" },
@@ -176,7 +177,7 @@ async function processJob(db: SupabaseClient, job: Job): Promise<"done" | "retry
 }
 
 /** Claims due jobs (FOR UPDATE SKIP LOCKED) and processes them with bounded concurrency. */
-export async function processJobs(db: SupabaseClient, limit = 10, concurrency = 4) {
+export async function processJobs(db: SupabaseClient, limit = 10, concurrency = 2) {
   const { data, error } = await db.rpc("claim_translation_jobs", {
     p_limit: limit,
     p_lock_seconds: 120,
