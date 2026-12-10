@@ -312,6 +312,26 @@ class L2LRepository {
     return _client.storage.from('avatars').getPublicUrl(path);
   }
 
+  /// Converts any inline `data:image/...;base64,...` avatar string into a short
+  /// public URL in the `avatars` Storage bucket so giant base64 strings never
+  /// bloat Postgres rows or burn Supabase Free Tier egress.
+  Future<String?> _normalizeAvatarForStorage(String? avatarUrl) async {
+    if (avatarUrl == null || avatarUrl.trim().isEmpty) return avatarUrl;
+    final trimmed = avatarUrl.trim();
+    if (!trimmed.startsWith('data:image/')) return trimmed;
+    final comma = trimmed.indexOf(',');
+    final semi = trimmed.indexOf(';');
+    if (comma <= 0 || semi <= 5 || semi > comma) return null;
+    try {
+      final mime = trimmed.substring(5, semi);
+      final bytes = base64Decode(trimmed.substring(comma + 1));
+      final uploaded = await uploadAvatar(bytes: bytes, mimeType: mime);
+      return uploaded;
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<void> updateProfile({
     required String name,
     required String? languageCode,
@@ -319,11 +339,13 @@ class L2LRepository {
     String? avatarUrl,
     bool updateAvatar = false,
   }) async {
+    final safeAvatar =
+        updateAvatar ? await _normalizeAvatarForStorage(avatarUrl) : avatarUrl;
     await _client.from('profiles').update({
       'display_name': name,
       if (languageCode != null) 'preferred_language': languageCode,
       if (phone != null) 'phone': phone,
-      if (updateAvatar) 'avatar_url': avatarUrl,
+      if (updateAvatar) 'avatar_url': safeAvatar,
     }).eq('id', userId!);
     _myProfileRow = null;
   }
@@ -1569,13 +1591,17 @@ final avatarOverrides = initial[4];
     required String name,
     String? description,
     String? avatarUrl,
-  }) =>
-      _client.rpc('update_group', params: {
-        'p_conversation_id': conversationId,
-        'p_name': name,
-        if (description != null) 'p_description': description,
-        if (avatarUrl != null) 'p_avatar_url': avatarUrl,
-      });
+  }) async {
+    final safeAvatar = avatarUrl != null
+        ? await _normalizeAvatarForStorage(avatarUrl)
+        : null;
+    await _client.rpc('update_group', params: {
+      'p_conversation_id': conversationId,
+      'p_name': name,
+      if (description != null) 'p_description': description,
+      if (avatarUrl != null) 'p_avatar_url': safeAvatar ?? '',
+    });
+  }
 
   Future<void> groupAdd(String conversationId, List<String> userIds) =>
       _client.rpc('group_add_members',
