@@ -99,42 +99,57 @@ Deno.serve(handle(async (req) => {
     translation_style: translationStyle,
   };
 
-  let res: Response;
-  try {
-    res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${visionModel()}:generateContent`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-goog-api-key": apiKey,
-        },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: SYSTEM_INSTRUCTION }] },
-          contents: [
-            {
-              role: "user",
-              parts: [
-                { text: JSON.stringify(promptPayload) },
-                { inlineData: { mimeType, data: imageBase64 } },
-              ],
-            },
-          ],
-          generationConfig: {
-            temperature: 0.1,
-            responseMimeType: "application/json",
-            responseSchema: RESPONSE_SCHEMA,
+  const primaryModel = visionModel();
+  const candidates = [...new Set([primaryModel, "gemini-3.5-flash-lite", "gemini-flash-lite-latest"])];
+
+  let res: Response | null = null;
+  let usedModel = primaryModel;
+  for (const candidate of candidates) {
+    usedModel = candidate;
+    try {
+      res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${candidate}:generateContent`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-goog-api-key": apiKey,
           },
-        }),
-        signal: AbortSignal.timeout(
-          Number(Deno.env.get("GEMINI_TIMEOUT_MS") ?? 30000),
-        ),
-      },
-    );
-  } catch {
-    throw new HttpError(504, "image_translation_timeout");
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: SYSTEM_INSTRUCTION }] },
+            contents: [
+              {
+                role: "user",
+                parts: [
+                  { text: JSON.stringify(promptPayload) },
+                  { inlineData: { mimeType, data: imageBase64 } },
+                ],
+              },
+            ],
+            generationConfig: {
+              temperature: 0.1,
+              responseMimeType: "application/json",
+              responseSchema: RESPONSE_SCHEMA,
+            },
+          }),
+          signal: AbortSignal.timeout(
+            Number(Deno.env.get("GEMINI_TIMEOUT_MS") ?? 30000),
+          ),
+        },
+      );
+    } catch {
+      res = null;
+      continue;
+    }
+    if (res.ok) break;
+    if (res.status !== 429 && res.status !== 503 && res.status !== 404) {
+      break;
+    }
   }
 
+  if (!res) {
+    throw new HttpError(504, "image_translation_timeout");
+  }
   if (!res.ok) {
     throw new HttpError(
       res.status === 429 ? 429 : 502,
@@ -167,6 +182,6 @@ Deno.serve(handle(async (req) => {
     summary: (parsed.summary ?? "").trim(),
     translated_text: (parsed.translated_text ?? "").trim(),
     extracted_text: (parsed.extracted_text ?? "").trim(),
-    model: visionModel(),
+    model: usedModel,
   });
 }));
