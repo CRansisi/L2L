@@ -94,16 +94,41 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
       _errorText = null;
     });
     try {
-      final email = (profile?.email ?? '').trim().toLowerCase();
-      if (email.isNotEmpty) {
-        await repo.verifyEmailOtp(email: email, code: trimmed);
-      } else {
-        await repo.verifyOtp(
-          phone: PhoneCountries.toE164(profile?.phone ?? ''),
-          code: trimmed,
-        );
+      // Only verify if not already signed in (prevents false "invalid code"
+      // if a post-verification step retried after OTP already succeeded).
+      if (!repo.isSignedIn) {
+        final email = (profile?.email ?? '').trim().toLowerCase();
+        if (email.isNotEmpty) {
+          await repo.verifyEmailOtp(email: email, code: trimmed);
+        } else {
+          await repo.verifyOtp(
+            phone: PhoneCountries.toE164(profile?.phone ?? ''),
+            code: trimmed,
+          );
+        }
       }
+    } on AuthException catch (e) {
+      if (mounted) {
+        setState(() {
+          _verifying = false;
+          _errorText =
+              e.message.isNotEmpty ? e.message : AppStrings.codeInvalid;
+        });
+      }
+      return;
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _verifying = false;
+          _errorText = AppStrings.codeInvalid;
+        });
+      }
+      return;
+    }
 
+    // OTP is verified and session is active. Sync profile/avatar best-effort
+    // (handle_new_user already populated display_name, phone, and language).
+    try {
       String? uploadedAvatarUrl;
       final rawPhoto = profile?.photoPath;
       if (rawPhoto != null && rawPhoto.startsWith('data:image/')) {
@@ -128,31 +153,19 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
         avatarUrl: uploadedAvatarUrl,
         updateAvatar: uploadedAvatarUrl != null,
       );
-      final prefs = await SharedPreferences.getInstance();
-      final alreadyAccepted =
-          prefs.getBool(TermsAcceptanceScreen.acceptedPrefKey) == true;
-      if (mounted) {
-        context.go(
-          alreadyAccepted
-              ? RouteNames.contactsPermission
-              : RouteNames.termsAcceptance,
-        );
-      }
-    } on AuthException catch (e) {
-      if (mounted) {
-        setState(() {
-          _verifying = false;
-          _errorText =
-              e.message.isNotEmpty ? e.message : AppStrings.codeInvalid;
-        });
-      }
     } catch (_) {
-      if (mounted) {
-        setState(() {
-          _verifying = false;
-          _errorText = AppStrings.codeInvalid;
-        });
-      }
+      // Non-fatal: user is already authenticated and profile row exists.
+    }
+
+    final prefs = await SharedPreferences.getInstance();
+    final alreadyAccepted =
+        prefs.getBool(TermsAcceptanceScreen.acceptedPrefKey) == true;
+    if (mounted) {
+      context.go(
+        alreadyAccepted
+            ? RouteNames.contactsPermission
+            : RouteNames.termsAcceptance,
+      );
     }
   }
 
